@@ -146,6 +146,23 @@ $guard$),
         raise exception 'OUTLOOK_FULL_OVERNIGHT_ONLY: a new queue certificate requires the matching full run.' using errcode='55000';
       end if;
 $guard$),
+    -- The earlier decision could also request a rebuild from the *previous*
+    -- certificate, without asking for new Exchange evidence. Fence that path
+    -- before the shared template-write lock or parsing the old snapshot.
+    ('public.reconcile_outlook_templates_with_certification_batch(uuid,text,integer)',
+     '7d2104825a481b83e5e14cb99027287b','  perform pg_advisory_xact_lock(',
+     $guard$  if not exists (select from public.outlook_exchange_sync_lock where lock_name='addressbook'
+        and run_id=p_run_id and sync_mode='full' and expires_at>clock_timestamp()) then
+        raise exception 'OUTLOOK_FULL_OVERNIGHT_ONLY: template batch rebuild requires the matching full run.' using errcode='55000';
+      end if;
+$guard$),
+    ('public.reconcile_outlook_templates_with_certification(uuid,text)',
+     '83860760034f9c534cda8c8550644922','  perform pg_catalog.pg_advisory_xact_lock(',
+     $guard$  if not exists (select from public.outlook_exchange_sync_lock where lock_name='addressbook'
+        and run_id=p_run_id and sync_mode='full' and expires_at>clock_timestamp()) then
+        raise exception 'OUTLOOK_FULL_OVERNIGHT_ONLY: whole-template rebuild requires the matching full run.' using errcode='55000';
+      end if;
+$guard$),
     ('private.certify_staged_outlook_truth_and_activate(text,uuid,bigint,timestamptz,text,text,jsonb,jsonb,jsonb,text)',
      'fcf22c7423689737e936f64cb013f653','    -- Lease -> source -> queue -> ledger',
      $guard$    if p_execution_mode is distinct from 'full' then

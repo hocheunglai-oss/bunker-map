@@ -54,6 +54,17 @@ test("a stale hourly worker cannot stage either snapshot, even if it labels the 
   assert.deepEqual(await f.completeState(), before)
 }))
 
+test("an old reconcile instruction cannot rebuild templates using a previous certificate during incremental delivery", async () => fixture(async f => {
+  await f.changed()
+  await apply(f,repair)
+  const old = f.baselineProof.result
+  const before = await f.completeState()
+  await assert.rejects(f.reconcile(old.runId,old.sourceFingerprint),fence)
+  const legacy = await f.session("legacy-full-rebuild",false)
+  await assert.rejects(legacy.query(`select public.reconcile_outlook_templates_with_certification(${literal(old.runId)}::uuid,${literal(old.sourceFingerprint)});`),fence)
+  assert.deepEqual(await f.completeState(),before)
+}))
+
 test("the designated full run still certifies the actual changed address and replays only the immutable receipt", async () => fixture(async f => {
   await f.changed()
   await apply(f, repair)
