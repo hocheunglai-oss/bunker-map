@@ -894,6 +894,16 @@ jobs:
           }
           NODE
 
+      - name: Verify overnight-only Exchange admission and stale-worker fences
+        env:
+          NATIVE_PG_BIN: ${{ runner.temp }}/fcuno-native-pg17.6/install/bin
+          NATIVE_PG_TMP_ROOT: ${{ runner.temp }}/fcuno-oi
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$NATIVE_PG_TMP_ROOT"
+          node --test --test-concurrency=1 --test-reporter=tap tests/outlook-overnight-isolation-native.test.mjs | tee "$RUNNER_TEMP/fcuno-native-record-evidence/overnight-isolation.tap"
+          test -z "$(find "$NATIVE_PG_TMP_ROOT" \( -name postmaster.pid -o -type s \) -print -quit)"
+
       - name: Retain actual native SQL and cleanup evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
