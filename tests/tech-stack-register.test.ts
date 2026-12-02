@@ -166,7 +166,8 @@ test("Tech Stack documents recovery limits and separates dated external checks f
   assert.match(pageSource, /NOT A HOSTED-ARTIFACT OR RESTORE PROOF/)
   assert.doesNotMatch(pageSource, /ALL WARNING-LEVEL RESULTS ARE CURRENTLY MUTED/)
   assert.match(pageSource, /A MISSING OR OVERDUE VERIFIED BACKUP/)
-  assert.match(pageSource, /PERSISTENT PROTECTION GAPS ESCALATE AFTER 48 HOURS/)
+  assert.match(pageSource, /AFTER 48 HOURS THE DASHBOARD TURNS RED WITHOUT ANOTHER EMAIL/)
+  assert.match(pageSource, /ONLY A VERIFIED BACKUP CLEARS THE WARNING\. A NEW INTEGRITY FAILURE CAN STILL SEND AN ALERT/)
   assert.match(pageSource, /08:15 \/ 08:30 RETRIES USE THE SAME OCCURRENCE RECEIPT/)
   assert.match(pageSource, /18:10 HKT DAILY CHECK AFTER THE 18:00 DEADLINE/)
   assert.ok(vercelConfiguration.crons.some((row: { path: string; schedule: string }) =>
@@ -389,10 +390,13 @@ test("Tech Stack alert guidance matches the executable backup policy rather than
   const missing = evaluateDatabaseBackupProtection({ now, receiptCreatedAt: null, inventoryCurrent: null })
   assert.equal(missing.status, "warning")
   assert.equal(missing.details.notificationEligible, true)
+  assert.equal(missing.details.alertLevel, 1)
   const persistent = evaluateDatabaseBackupProtection({
     now: now + 72 * 3_600_000, receiptCreatedAt: null, inventoryCurrent: null,
     gaps: [{ key: "availability", firstDueAt: new Date(now).toISOString(), firstUncoveredAt: new Date(now).toISOString() }],
   })
   assert.equal(persistent.status, "error")
-  assert.equal(persistent.details.alertLevel, 2)
+  assert.equal(persistent.details.notificationEligible, true, "a new recipient can still receive the first warning")
+  assert.equal(persistent.details.incidentResolved, false)
+  assert.equal(persistent.details.alertLevel, missing.details.alertLevel, "age alone cannot send another email")
 })
