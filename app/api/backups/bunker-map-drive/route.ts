@@ -19,7 +19,7 @@ import { loadGoogleApis } from "@/lib/googleApis"
 import { buildGoogleDriveFolderLookupQuery } from "@/lib/queryEscaping"
 import { pricingBackupSchemaFromInventory, pricingBackupSchemaVersion, type PricingBackupSchemaVersion } from "@/lib/backupPricingSchema.mjs"
 import { attendanceBackupSchemaFromInventory, attendanceBackupSchemaVersion, parseAttendanceBackupSchemaVersion, type AttendanceBackupSchemaVersion } from "@/lib/backupAttendanceSchema.mjs"
-import { streamReferencedTruthSnapshots } from "@/lib/backupTruthSnapshotExport"
+import { collectStoredSnapshotHashes, snapshotStagingReceipt, streamTruthSnapshotsByHash } from "@/lib/backupTruthSnapshotExport"
 import { streamAuditLogRows } from "@/lib/backupAuditLogExport"
 
 export const dynamic = "force-dynamic"
@@ -1237,6 +1237,7 @@ async function buildBackupFile(
 
     const referencedSnapshotHashes = new Set<string>()
     const certificationRunIds = new Set<string>()
+    let stagedSnapshotReceipt: ReturnType<typeof snapshotStagingReceipt>
     try {
       let scannedLedgerCount = 0
       let scannedLedgerHeadSequence = 0
@@ -1341,18 +1342,26 @@ async function buildBackupFile(
       }
 
       const seenSnapshotHashes = new Set<string>()
+      const storedSnapshotHashes = await collectStoredSnapshotHashes({
+        referenced: referencedSnapshotHashes, expected: checkpointBefore.snapshots, retryRead: retrySupabaseRead,
+        readPage: (after, limit) => {
+          const page = supabase.from("outlook_exchange_truth_snapshots").select("snapshot_sha256")
+            .order("snapshot_sha256", { ascending: true }).limit(limit)
+          return after === null ? page : page.gt("snapshot_sha256", after)
+        },
+      })
       const snapshotCount = await writeBackupSection(
         writer,
         "outlookExchangeTruthSnapshots",
         isFirstSection,
         async (appendRows) => {
-          await streamReferencedTruthSnapshots({
+          await streamTruthSnapshotsByHash({
             readSnapshot: (hash) => supabase
               .from("outlook_exchange_truth_snapshots")
               .select("*")
               .eq("snapshot_sha256", hash)
               .limit(1),
-            snapshotHashes: referencedSnapshotHashes,
+            snapshotHashes: storedSnapshotHashes,
             retryRead: retrySupabaseRead,
             appendRows: async (rows) => {
               for (const row of rows as Array<Record<string, unknown>>) {
@@ -1369,13 +1378,14 @@ async function buildBackupFile(
       isFirstSection = false
       if (
         snapshotCount !== checkpointBefore.snapshots ||
-        seenSnapshotHashes.size !== referencedSnapshotHashes.size
+        seenSnapshotHashes.size !== storedSnapshotHashes.size
       ) {
         throw new Error(
-          `Expected ${checkpointBefore.snapshots} referenced truth snapshot(s), received ${snapshotCount}.`
+          `Expected ${checkpointBefore.snapshots} stored truth snapshot(s), received ${snapshotCount}.`
         )
       }
 
+      stagedSnapshotReceipt = snapshotStagingReceipt(seenSnapshotHashes, referencedSnapshotHashes)
       let exportedLedgerHeadSequence = 0
       let exportedLedgerHeadSha256 = ""
       const exportedLedgerCount = await writeBackupSection(
@@ -1574,6 +1584,7 @@ async function buildBackupFile(
         },
         exportedSnapshots: {
           count: counts.outlookExchangeTruthSnapshots,
+          ...(stagedSnapshotReceipt ? { staged: stagedSnapshotReceipt } : {}),
         },
       },
       truthHeadSequence: checkpointBefore.headSequence,

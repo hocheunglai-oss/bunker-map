@@ -3,6 +3,7 @@ import test from "node:test"
 import { readFileSync } from "node:fs"
 import { buildHealthAlertHtml, deliverHealthAlerts, healthAlertObservation, type HealthAlertStore } from "../lib/systemHealthAlerts"
 import type { HealthCheck } from "../lib/systemHealth"
+import { evaluateDatabaseBackupProtection, unknownBackupProtection } from "../lib/backupProtectionPolicy"
 
 const check: HealthCheck = {
   id: "drive-file-content-backup", label: "Drive File Content Backup", status: "warning",
@@ -10,6 +11,34 @@ const check: HealthCheck = {
   details: { alertLevel: 1, notificationEligible: true, incidentResolved: false },
 }
 const protectionId = "drive-file-content-protection"
+
+test("daily backup sends once across two missed nights, preserves unknowns, and re-arms only after verified recovery", async () => {
+  const time = Date.parse("2026-12-01T08:32:00+08:00"), day = 86_400_000
+  const stale = (now: number, receipt = "2026-11-30T03:16:00+08:00") =>
+    evaluateDatabaseBackupProtection({ now, receiptCreatedAt: receipt, inventoryCurrent: true })
+  let delivered = 0, level = 0, claimed = 0
+  const store: HealthAlertStore = {
+    async claim([o]) { assert.equal(o.check_id, "backup"); if (o.alert_level === 0) level = 0
+      if (o.alert_level !== null && o.alert_level > level) { claimed = o.alert_level; return ["backup"] } return [] },
+    async finish(_token, accepted) { assert.ok(accepted); level = claimed },
+  }
+  const observe = (state: Pick<HealthCheck, "status" | "message" | "details">, now = time) => deliverHealthAlerts({
+    checks: [{ ...state, id: "backup", label: "Daily Backup", checkedAt: new Date(now).toISOString() }],
+    muted: () => false, token: "fixture", store, send: async () => { delivered++ },
+  })
+  await observe(stale(time))
+  await observe(unknownBackupProtection())
+  assert.equal(stale(time + day).status, "error")
+  await observe(stale(time + day), time + day)
+  assert.equal(delivered, 1, "no second email for the same late backup")
+  await observe({ status: "error", message: "Checksum mismatch", details: { alertLevel: 2, notificationEligible: true, incidentResolved: false } })
+  assert.equal(delivered, 2, "a new proof failure is actionable")
+  await observe(stale(time + day), time + day)
+  await observe(stale(time + day, "2026-12-02T03:18:00+08:00"), time + day)
+  assert.equal(delivered, 2)
+  await observe(stale(time + 2 * day, "2026-12-02T03:18:00+08:00"), time + 2 * day)
+  assert.equal(delivered, 3, "a later distinct outage alerts after genuine recovery")
+})
 
 test("pending results preserve an incident; confirmed recovery clears it", () => {
   assert.equal(healthAlertObservation({ ...check, status: "ok", details: { incidentResolved: false } }, false).alert_level, null)

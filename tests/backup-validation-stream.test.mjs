@@ -38,6 +38,35 @@ test("the pre-streaming comparison baseline is immutable, self-contained and ind
   assert.equal(source.split('"../lib/backupPricingSchema.mjs"').length,2)
 })
 
+test("offline validator independently binds stored-only snapshots without treating them as certified", () => {
+  const directory = temporary(), file = path.join(directory, "backup.json")
+  try {
+    const run = (mutate) => {
+      const backup = makeBackupFixture("20261014082839", { stagedSnapshots: 2 })
+      mutate(backup)
+      fs.writeFileSync(file, JSON.stringify(rehashBackupFixture(backup)))
+      return cli(file)
+    }
+    assert.equal(run(() => {}).status, 0)
+    assert.equal(run(b => {
+      const snapshots = b.integrity.truth.exportedSnapshots
+      const { count, identitiesSha256, schema } = snapshots.staged
+      snapshots.staged = { identitiesSha256, count, schema }
+    }).status, 0, "JSON object key order is not a change to the staging evidence")
+    for (const change of [
+      b => { delete b.integrity.truth.exportedSnapshots.staged },
+      b => { b.integrity.truth.exportedSnapshots.staged.count = 1 },
+      b => { b.integrity.truth.exportedSnapshots.staged.identitiesSha256 = hash("other") },
+      b => { b.integrity.truth.exportedSnapshots.staged.schema = "unknown" },
+      b => { b.integrity.truth.exportedSnapshots.staged.certified = true },
+      b => { b.data.outlookExchangeTruthSnapshots.pop() },
+      b => { b.data.outlookExchangeTruthSnapshots.shift() },
+      b => { b.data.outlookExchangeTruthSnapshots.at(-1).canonical_json += " " },
+      b => { b.data.outlookExchangeTruthSnapshots.at(-1).item_counts = {} },
+    ]) { const r = run(change); assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stdout, /RESULT: INVALID/) }
+  } finally { fs.rmSync(directory, { recursive: true, force: true }) }
+})
+
 test("the real validator accepts both historical backups and the declared no-Contacts scope, not silent omissions", () => {
   const directory = temporary(), file = path.join(directory, "backup.json")
   try {

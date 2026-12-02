@@ -6,6 +6,7 @@ import { transformSync } from "esbuild"
 import { gapFixtureSql, h1, h2, c1, c2 } from "./fixtures/backup-protection-gaps-sql.mjs"
 import * as pricing from "../lib/backupPricingSchema.mjs"
 import * as attendanceSchema from "../lib/backupAttendanceSchema.mjs"
+import * as snapshotCoverage from "../lib/backupSnapshotCoverage.mjs"
 import * as mediaHealth from "../lib/storageMediaBackupHealthService.ts"
 import * as mediaSource from "../lib/storageMediaBackupSource.ts"
 import * as attendanceExceptions from "../lib/attendanceAutoConfirmPolicy.ts"
@@ -78,6 +79,7 @@ function actualFileHealth(activeFiles, manifests, now, observer) {
     "@/lib/googleApis": { loadGoogleApis: async () => ({ google: { drive: () => drive, auth: { OAuth2: class { setCredentials() {} } } } }) },
     "@/lib/driveFileBackupHealth": files, "@/lib/backupProtectionPolicy": policy, "@/lib/backupPricingSchema.mjs": pricing,
     "@/lib/backupAttendanceSchema.mjs": attendanceSchema,
+    "./backupSnapshotCoverage.mjs": snapshotCoverage,
     "@/lib/storageMediaBackupHealthService": mediaHealth, "@/lib/storageMediaBackupSource": mediaSource,
     "@/config/fcunoConnections": config,
     "@/lib/attendanceAutoConfirmPolicy": attendanceExceptions, "@/lib/attendanceRules": attendanceRules,
@@ -132,6 +134,26 @@ test("actual protection policy, validated gap observer and SQL alert delivery wo
       async claim(observations, token) { return (await db.query("select public.claim_system_health_alerts($1::jsonb,$2::uuid,$3) as result", [JSON.stringify(observations), token, recipient])).rows[0].result },
       async finish(token, delivered) { await db.query("select public.finish_system_health_alerts($1::uuid,$2::boolean)", [token, delivered]) },
     }
+
+    await t.test("the durable incident sends one email across missed daily backups, then re-arms only on verified recovery", async () => {
+      await reset()
+      const base = at("2026-09-23T08:32:00+08:00"), oldReceipt = "2026-09-22T03:16:00+08:00"
+      let sends = 0
+      const observe = async (now, receipt) => {
+        const health = policy.evaluateDatabaseBackupProtection({ now, receiptCreatedAt: receipt, inventoryCurrent: true })
+        await alerts.deliverHealthAlerts({ checks: [{ id: "backup", label: "Daily Backup", checkedAt: new Date(now).toISOString(), ...health }],
+          muted: () => false, token: randomUUID(), store: deliveryStore, send: async () => { sends++ } })
+        return health.status
+      }
+      assert.equal(await observe(base, oldReceipt), "warning")
+      assert.equal(await observe(base + day, oldReceipt), "error")
+      assert.equal(await observe(base + 2 * day, oldReceipt), "error")
+      assert.equal(sends, 1)
+      const actualReceipt = "2026-09-25T09:00:00+08:00"
+      assert.equal(await observe(base + 2 * day + 3600_000, actualReceipt), "ok")
+      assert.equal(await observe(base + 3 * day, actualReceipt), "warning")
+      assert.equal(sends, 2)
+    })
 
     await t.test("legacy capacity notice cannot hide new file protection warning or its own48h escalation", async () => {
       await reset()

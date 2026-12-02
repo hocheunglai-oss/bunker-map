@@ -6,6 +6,18 @@ Verification and coverage wording reviewed: 2026-09-24. This documentation
 review did not perform a restore rehearsal; see the
 [dated backup assessment](backup-evaluation-2026-09-24.md).
 
+The daily JSON backup includes **every stored Exchange snapshot**, even if a
+verification run saved it and stopped before linking it to the ledger. Those
+rows are stored history, not certified contacts. For such archives,
+`integrity.truth.exportedSnapshots.staged` (schema
+`fcuno.backup-staged-snapshots/v1`) records their count and the SHA-256 of
+their sorted lowercase hash identities, each followed by an ASCII newline.
+The validator derives the same set from the exported rows and ledger. The
+count-only format remains valid for older archives only when every snapshot
+is linked. Missing references, incomplete storage coverage, changed source
+checkpoints or incorrect bytes must still fail. No history is deleted, and
+the daily JSON is not a substitute for the independent PostgreSQL restore.
+
 ## One-time private logical database rehearsal — 2026-10-23
 
 A private full PostgreSQL logical export was restored into an isolated local

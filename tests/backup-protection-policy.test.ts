@@ -28,17 +28,18 @@ test("database manual receipts honor all three six-hour retry reuse opportunitie
   assert.equal(db({ receiptCreatedAt: "2026-10-14T23:01:59.999+08:00" }).details.notificationEligible, true)
 })
 
-test("database missed availability warns once eligible and raises severity after48h", () => {
+test("database missed availability warns once; only dashboard severity rises after 48h", () => {
   assert.equal(db({ receiptCreatedAt: "2026-10-14T03:10:00+08:00" }).details.alertLevel, 1)
   const old = db({ receiptCreatedAt: "2026-10-13T03:10:00+08:00" })
   assert.equal(old.status, "error")
-  assert.equal(old.details.alertLevel, 2)
+  assert.equal(old.details.alertLevel, 1)
   assert.equal(old.details.notificationEligible, true)
 })
 
 test("zero restore points retain their first observed due clock instead of restarting each day", () => {
   const result = db({ receiptCreatedAt: null, inventoryCurrent: null, gaps: [gap("availability", "2026-10-13T06:15:00+08:00")] })
-  assert.equal(result.details.alertLevel, 2)
+  assert.equal(result.status, "error")
+  assert.equal(result.details.alertLevel, 1)
   assert.equal(result.details.incidentResolved, false)
 })
 
@@ -50,7 +51,9 @@ test("new schema mismatch waits for the next deadline, durable mismatch cannot p
   const overdue = db({ inventoryCurrent: false, gaps: [gap("inventory", "2026-10-15T06:15:00+08:00")] })
   assert.equal(overdue.details.notificationEligible, true)
   assert.equal(overdue.details.alertLevel, 1)
-  assert.equal(db({ inventoryCurrent: false, gaps: [gap("inventory", "2026-10-13T06:15:00+08:00")] }).details.alertLevel, 2)
+  const older = db({ inventoryCurrent: false, gaps: [gap("inventory", "2026-10-13T06:15:00+08:00")] })
+  assert.equal(older.status, "error")
+  assert.equal(older.details.alertLevel, 1)
 })
 
 test("unverified leftovers and incomplete old provenance are advice, not loss of verified protection", () => {

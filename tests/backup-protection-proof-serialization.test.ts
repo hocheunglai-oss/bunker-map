@@ -28,8 +28,8 @@ const embeddedQueue = (proof: Record<string, unknown>) => embeddedProof(proof).q
 // real Supabase SDK, paged reads, section serializer and Brotli stage. Only the
 // external SDK transports are synthetic; no production database/session or
 // Google endpoint can be reached from this fixture.
-function fixture(options: { fault?: Fault; combinedProofFault?: CombinedProofFault; changed?: "epoch" | "inventory" | "head" | "templates"; beforeEpochBusy?: boolean } = {}) {
-  const artifact = makeBackupFixture("20261014082839")
+function fixture(options: { fault?: Fault; combinedProofFault?: CombinedProofFault; changed?: "epoch" | "inventory" | "head" | "templates"; beforeEpochBusy?: boolean; stagedSnapshots?: number } = {}) {
+  const artifact = makeBackupFixture("20261014082839", { stagedSnapshots: options.stagedSnapshots })
   const truth = artifact.integrity.truth
   // Production's privileged template RPC returns the full proof that it just
   // computed. Old archive fixtures remain valid without changing their format.
@@ -86,6 +86,13 @@ function fixture(options: { fault?: Fault; combinedProofFault?: CombinedProofFau
         }
       }
       tableReads++
+      if (name === "outlook_exchange_truth_snapshots" && url.searchParams.get("select") === "snapshot_sha256") {
+        assert.equal(url.searchParams.get("order"), "snapshot_sha256.asc")
+        const after = url.searchParams.get("snapshot_sha256")
+        if (after) assert.match(after, /^gt\.[0-9a-f]{64}$/)
+        return response(rowsByTable[name].map(r => String(r.snapshot_sha256)).sort()
+          .filter(hash => !after || hash > after.slice(3)).slice(0, Number(url.searchParams.get("limit"))).map(snapshot_sha256 => ({ snapshot_sha256 })))
+      }
       events.push(`table:${name}`)
       let rows = rowsByTable[name] || []
       for (const [column, filter] of url.searchParams) {
@@ -143,6 +150,14 @@ function fixture(options: { fault?: Fault; combinedProofFault?: CombinedProofFau
     },
   }
 }
+
+test("actual backup builder preserves staged snapshots without certifying them or changing the ledger", async () => {
+  const f = fixture({ stagedSnapshots: 2 }), prepared = await f.run()
+  assert.equal(prepared.counts.outlookExchangeTruthSnapshots, 4)
+  assert.equal(prepared.counts.outlookExchangeTruthLedger, 2)
+  assert.equal(prepared.counts.outlookExchangeSyncCertifications, 1)
+  assert.deepEqual(prepared.truth.exportedSnapshots, f.artifact.integrity.truth.exportedSnapshots)
+})
 
 test("actual backup builder obtains two fresh combined proofs without redundant ledger RPCs", { timeout: 10_000 }, async () => {
   const f = fixture(), prepared = await f.run()

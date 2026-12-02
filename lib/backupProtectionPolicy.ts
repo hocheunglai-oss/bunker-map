@@ -123,7 +123,9 @@ export function evaluateDatabaseBackupProtection({ now, receiptCreatedAt, genera
     details: {
       notificationEligible: actionable,
       incidentResolved: healthy,
-      alertLevel: escalation ? 2 : 1,
+      // Aging a known coverage gap changes dashboard severity, not the action
+      // required. Reserve delivery level 2 for a proven integrity/config fault.
+      alertLevel: 1,
       lastSuccessfulBackupAt: generatedAt || receiptCreatedAt,
       backupDeadline: new Date(window.deadlineAt).toISOString(),
       nextBackupDeadline: new Date(window.nextDeadlineAt).toISOString(),
