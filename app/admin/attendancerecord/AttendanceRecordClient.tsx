@@ -817,6 +817,12 @@ export default function AttendanceRecordClient() {
   const [yearError, setYearError] = useState("")
   const [settingsError, setSettingsError] = useState("")
   const [notice, setNotice] = useState("")
+  const [monthlyConfirmationError, setMonthlyConfirmationError] = useState<{
+    personId: string
+    year: number
+    month: number
+    message: string
+  } | null>(null)
   const [dayEditError, setDayEditError] = useState("")
   const [pendingAction, setPendingAction] = useState("")
   const [reminderOpen, setReminderOpen] = useState(false)
@@ -1431,6 +1437,7 @@ export default function AttendanceRecordClient() {
     confirmationPendingRef.current = true
     setPendingAction(`save-confirmation:${personId}:${selectedSummaryYear}:${month}`)
     setNotice("")
+    setMonthlyConfirmationError(null)
     try {
       const revision = yearData[month]?.sourceRevision
       if (revision === undefined) throw new Error("Reload the attendance statement before confirming it.")
@@ -1447,10 +1454,10 @@ export default function AttendanceRecordClient() {
       await loadSelectedYear()
     } catch (error) {
       const message = error instanceof Error ? error.message : "Attendance confirmation could not be saved."
+      setMonthlyConfirmationError({ personId, year: selectedSummaryYear, month, message })
       if (message.includes("Reload") || message.includes("changed while this statement was open")) {
         await loadSelectedYear()
       }
-      setNotice(message)
     } finally {
       confirmationPendingRef.current = false
       setPendingAction("")
@@ -1899,6 +1906,10 @@ export default function AttendanceRecordClient() {
                                   {pendingAction === `save-confirmation:${row.person.id}:${selectedSummaryYear}:${section.month}` ? "SAVING…" : "CONFIRM"}
                                 </button>
                               )}
+                              {!confirmed && monthlyConfirmationError?.personId === row.person.id &&
+                                monthlyConfirmationError.year === selectedSummaryYear && monthlyConfirmationError.month === section.month ? (
+                                  <p className={styles.confirmationError} role="alert">{monthlyConfirmationError.message}</p>
+                                ) : null}
                             </td>
                           </tr>
                         )

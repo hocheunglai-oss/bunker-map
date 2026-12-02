@@ -127,12 +127,15 @@ async function main() {
     assert.equal(await staffRows(page, "AT").nth(1).getByRole("button", { name: "CONFIRM", exact: true }).isDisabled(), true,
       "one confirmation must settle before another can replace its pending state")
     await page.evaluate(() => window.__attendanceConfirmationHarness.releaseConfirmation())
-    await page.getByText("Synthetic confirmation failure. Please retry.", { exact: false }).waitFor()
+    const failedRow = staffRows(page, "AT").first()
+    const confirmationAlert = failedRow.getByRole("alert").filter({ hasText: "Synthetic confirmation failure. Please retry." })
+    await confirmationAlert.waitFor({ timeout: 5000 })
     await settle(page)
-    const retry = staffRows(page, "AT").first().getByRole("button", { name: "CONFIRM", exact: true })
+    const retry = failedRow.getByRole("button", { name: "CONFIRM", exact: true })
     assert.equal(await retry.isEnabled(), true, "SAVING must not leave a View confirmation permanently disabled")
     await retry.click()
-    await staffRows(page, "AT").first().getByText("CONFIRMED", { exact: true }).waitFor()
+    await failedRow.getByText("CONFIRMED", { exact: true }).waitFor()
+    assert.equal(await confirmationAlert.count(), 0)
     assert.equal((await posts(page)).length, 2)
     console.log("PASS: a failed confirmation is retryable after the real guard observes SAVING")
 
