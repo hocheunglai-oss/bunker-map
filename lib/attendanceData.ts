@@ -208,7 +208,7 @@ export class AttendancePunchReviewRequiredError extends Error {
 
 export class AttendanceSyncReviewRequiredError extends Error {
   constructor() {
-    super("DingTalk synchronization is incomplete for this attendance period. Recheck the source before confirmation.")
+    super("DingTalk synchronization is incomplete. Try again later or contact an administrator.")
     this.name = "AttendanceSyncReviewRequiredError"
   }
 }

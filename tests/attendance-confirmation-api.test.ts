@@ -209,7 +209,7 @@ test("an unresolved DingTalk sync failure returns a clear confirmation conflict"
   const app = harness({ rpcError: "ATTENDANCE_SYNC_INCOMPLETE: recheck required" })
   const response = await app.request(confirmation())
   assert.equal(response.status, 409)
-  assert.match(response.body.message, /synchronization is incomplete.*Recheck the source/)
+  assert.match(response.body.message, /synchronization is incomplete.*contact an administrator/)
 })
 
 test("a historical DingTalk identity mismatch returns a clear confirmation conflict", async () => {

@@ -567,6 +567,18 @@
   padding-inline: 4px !important;
 }
 
+.confirmationError {
+  margin: 5px 0 0;
+  border-radius: 6px;
+  padding: 5px;
+  background: color-mix(in srgb, var(--fc-admin-danger-bg) 8%, var(--fc-admin-panel-bg));
+  color: var(--fc-admin-panel-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .confirmButton,
 .confirmedBadge,
 .openBadge {
