@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { matchesSnapshotStagingReceipt, snapshotStagingReceipt } from "../lib/backupSnapshotCoverage.mjs"
 import path from "node:path"
 import { pricingBackupSchemaFromArtifact, pricingBackupSchemaVersion } from "../lib/backupPricingSchema.mjs"
 import { attendanceBackupSchemaFromArtifact, attendanceBackupSchemaVersion } from "../lib/backupAttendanceSchema.mjs"
@@ -2125,7 +2126,7 @@ function ledgerHashMaterial(row) {
   ].join("\n")
 }
 
-function validateTruthLedger(data, snapshotsByHash, errors) {
+function validateTruthLedger(data, snapshotsByHash, declaredStaged, errors) {
   const ledger = sortedValidationRows(rows(data, "outlookExchangeTruthLedger"),
     row => Number(row?.ledger_sequence || 0))
   const auditIds = idSet(data, "auditLogs")
@@ -2254,13 +2255,13 @@ function validateTruthLedger(data, snapshotsByHash, errors) {
     previous = row
   }
 
-  const unreferencedSnapshots = [...snapshotsByHash.keys()].filter(
-    (hash) => !referencedSnapshots.has(hash)
-  )
-  if (unreferencedSnapshots.length) {
+  const staged = snapshotStagingReceipt(snapshotsByHash, referencedSnapshots)
+  if (!matchesSnapshotStagingReceipt(declaredStaged, staged)) {
     addError(
       errors,
-      `outlookExchangeTruthSnapshots: ${unreferencedSnapshots.length} snapshot(s) are outside the exported ledger prefix`
+      staged && declaredStaged === undefined
+        ? `outlookExchangeTruthSnapshots: ${staged.count} snapshot(s) are outside the exported ledger prefix`
+        : "outlookExchangeTruthSnapshots: staged snapshot identities do not match the manifest"
     )
   }
 
@@ -2644,7 +2645,7 @@ function validateTruthManifest(backup, ledgerState, certificationState, snapshot
   }
   if (!isPlainObject(exportedSnapshots)) {
     addError(errors, "integrity.truth.exportedSnapshots: missing or not an object")
-  } else if (JSON.stringify(Object.keys(exportedSnapshots)) !== JSON.stringify(["count"])) {
+  } else if (JSON.stringify(Object.keys(exportedSnapshots)) !== JSON.stringify(Object.hasOwn(exportedSnapshots, "staged") ? ["count", "staged"] : ["count"])) {
     addError(errors, "integrity.truth.exportedSnapshots: unexpected fields or field order")
   }
 
@@ -2807,7 +2808,7 @@ const snapshotsByHash = runValidationStep(
 )
 const ledgerState = runValidationStep(
   "truth ledger",
-  () => validateTruthLedger(safeBackup.data || {}, snapshotsByHash, errors),
+  () => validateTruthLedger(safeBackup.data || {}, snapshotsByHash, safeBackup.integrity?.truth?.exportedSnapshots?.staged, errors),
   { ledger: [], byEventKey: new Map(), referencedSnapshots: new Set() }
 )
 const certificationState = runValidationStep(

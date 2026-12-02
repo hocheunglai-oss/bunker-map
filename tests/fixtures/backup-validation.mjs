@@ -26,7 +26,7 @@ function ledger(sequence, eventKey, eventType, payload, snapshotHash, previous) 
   return row
 }
 
-export function makeBackupFixture(migrationHead = "20260723080326", { extraSnapshots = 0, snapshotPadding = 0 } = {}) {
+export function makeBackupFixture(migrationHead = "20260723080326", { extraSnapshots = 0, snapshotPadding = 0, stagedSnapshots = 0 } = {}) {
   const spec = contract()(migrationHead)
   const raw = snapshot("fcuno_raw", { contacts: [], groups: [], members: [], schema: "fcuno.addressbook.raw/v1" })
   const projection = snapshot("fcuno_exchange_projection", { contacts: [], groups: [], members: [], invalidContacts: [], skippedInvalidContacts: [], duplicateContacts: [] })
@@ -53,6 +53,11 @@ export function makeBackupFixture(migrationHead = "20260723080326", { extraSnaps
     const previous = data.outlookExchangeTruthLedger.at(-1)
     data.outlookExchangeTruthLedger.push(ledger(previous.ledger_sequence + 1, `synthetic-snapshot:${index}`, "run_status", { synthetic: index }, extra.snapshot_sha256, previous.entry_sha256))
   }
+  // Staging commits the immutable document before any certification ledger row.
+  // An interrupted certification can leave these valid rows in storage.
+  for (let index = 0; index < stagedSnapshots; index++) {
+    data.outlookExchangeTruthSnapshots.push(snapshot("fcuno_raw", { contacts: [{ staged: index }], groups: [], members: [], schema: "fcuno.addressbook.raw/v1" }))
+  }
   const tail = data.outlookExchangeTruthLedger.at(-1)
   const state = { headSequence: tail.ledger_sequence, headSha256: tail.entry_sha256,
     ledgerEntries: data.outlookExchangeTruthLedger.length, snapshots: data.outlookExchangeTruthSnapshots.length,
@@ -71,6 +76,12 @@ export function makeBackupFixture(migrationHead = "20260723080326", { extraSnaps
         checkpointAfterExport: checkpoint, verificationAfterExport: verification,
         exportedLedger: { entries: state.ledgerEntries, headSequence: state.headSequence, headSha256: state.headSha256 }, exportedSnapshots: { count: state.snapshots },
       } } }
+  if (stagedSnapshots) {
+    const identities = data.outlookExchangeTruthSnapshots.slice(-stagedSnapshots).map(row => row.snapshot_sha256).sort()
+    backup.integrity.truth.exportedSnapshots.staged = {
+      schema: "fcuno.backup-staged-snapshots/v1", count: stagedSnapshots, identitiesSha256: hash(identities.join("\n") + "\n"),
+    }
+  }
   if (migrationHead >= "20260723124045") {
     const templateVerifier = { schema: "fcuno.outlook-template-recipient-truth/v2", valid: true, sourceTruthValid: true, allTemplatesSendable: true,
       certificationRunId: fixtureRunId, certifiedAt: timestamp, sourceFingerprint: projection.snapshot_sha256,

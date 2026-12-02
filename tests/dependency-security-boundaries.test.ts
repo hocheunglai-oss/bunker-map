@@ -42,6 +42,8 @@ test("installed and locked dependencies retain their security fixes", () => {
     readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"),
   ) as { packages: Record<string, PackageVersion> }
   const floors: Record<string, string> = {
+    "cross-spawn": "7.1.0", // GHSA-ghv9-86vm-4v8m (the supported 7.x line)
+    "fast-xml-parser": "5.12.1", // GHSA-7cfw-w2rf-f3jc
     next: "16.4.5", // GHSA-mfr8-8qww-v76h: preserve root-parameter cache isolation.
     nodemailer: "10.1.4",
     qs: "6.16.1",
@@ -62,7 +64,7 @@ test("installed and locked dependencies retain their security fixes", () => {
   }
 
   for (const [packagePath, locked] of Object.entries(lock.packages)) {
-    const name = packagePath.match(/(?:^|\/)node_modules\/(next|nodemailer|qs|sharp|source-map-js|uuid|zod|brace-expansion|@img\/sharp-[^/]+)$/)?.[1]
+    const name = packagePath.match(/(?:^|\/)node_modules\/(cross-spawn|fast-xml-parser|next|nodemailer|qs|sharp|source-map-js|uuid|zod|brace-expansion|@img\/sharp-[^/]+)$/)?.[1]
     if (!name) continue
     const braceFloors: Record<string, string> = { 1: "1.1.21", 2: "2.1.7", 3: "3.0.9", 5: "5.0.12" }
     const minimum = name === "brace-expansion"
@@ -82,6 +84,18 @@ test("installed and locked dependencies retain their security fixes", () => {
   }
 
   assertVersionFloor(sharp.versions.sharp, floors.sharp, "loaded Sharp")
+  // Use the exact module paths selected by real callers; no network, shell
+  // command strings, or live storage account are involved in these checks.
+  const xml = createRequire(require.resolve("@google-cloud/storage"))("fast-xml-parser")
+  const sample = "<Result><Key>backup-file</Key></Result>"
+  assert.equal(xml.XMLValidator.validate(sample), true)
+  assert.notEqual(xml.XMLValidator.validate("<Result></Other>"), true)
+  assert.deepEqual(new xml.XMLParser().parse(sample), { Result: { Key: "backup-file" } })
+  const spawn = createRequire(require.resolve("execa"))("cross-spawn")
+  const child = spawn.sync(process.execPath, ["-p", "process.argv[1]", "two words"], { encoding: "utf8", shell: false })
+  assert.ifError(child.error)
+  assert.equal(child.status, 0)
+  assert.equal(child.stdout.trim(), "two words")
   assertVersionFloor(sharp.versions.rsvg ?? "", "2.63.2", "loaded SVG renderer")
   if (sharp.versions.heif) {
     assertVersionFloor(sharp.versions.heif, "1.23.2", "loaded libheif")

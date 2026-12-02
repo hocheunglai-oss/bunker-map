@@ -23,10 +23,12 @@ removes those blind spots without restoring repetitive daily emails.
   snapshot. Both policies allow 15 minutes for publication/read visibility,
   assessing closed overnight obligations at 06:15.
 - The email check stays at 08:30. Mature missing/stale protection sends one
-  warning. Database availability escalates once after 48 hours without a
-  trusted receipt or after an established missing deadline remains unresolved
-  for 48 hours. An individual missing file escalates48 hours after its own
-  first due deadline even if other files keep backing up successfully.
+  warning. The daily database gap turns red on the dashboard after 48 hours;
+  elapsed time alone does not generate a second email. A newly proven checksum,
+  chain or configuration failure can still escalate delivery. Only verified
+  recovery re-arms a new missing-backup email. An individual missing file
+  escalates 48 hours after its own first due deadline even if other files
+  keep backing up successfully.
 - Confirmed checksum/chain failure or invalid database inventory is actionable
   immediately. A read failure/timeout is unknown, not proof of corruption,
   data loss or recovery. Unknown results preserve clocks and incidents and do

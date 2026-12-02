@@ -14,6 +14,7 @@ import { hasCyDingTalkAutoConfirmException, hasJzDingTalkAutoConfirmException } 
 import { hasManualEntryOnlyAttendancePolicy } from "@/lib/attendanceManualEntryPolicy"
 import { hktDateFromTimestamp, parseIsoDate } from "@/lib/attendanceRules"
 import { getPostgresSourceMaintenanceCheck, getPostgresRecoveryMaintenanceCheck } from "@/lib/postgresBackupMaintenance"
+import { matchesSnapshotStagingReceipt, snapshotStagingReceipt } from "./backupSnapshotCoverage.mjs"
 
 export type HealthStatus = "ok" | "warning" | "error"
 
@@ -2374,13 +2375,25 @@ function verifyBackupArtifact(
     previousEntrySha256 = entrySha256
     previousLedgerSequence = sequence
   }
-  if (
-    snapshotRows.length !== referencedSnapshots.size ||
-    snapshotRows.some(
-      (snapshot) => !referencedSnapshots.has(String(snapshot.snapshot_sha256))
-    )
-  ) {
-    throw new Error("Latest backup contains unreferenced Exchange truth snapshots.")
+  requireExactKeys(exportedSnapshots, Object.hasOwn(exportedSnapshots, "staged") ? ["count", "staged"] : ["count"], "Backup exported truth snapshots")
+  const staged = snapshotStagingReceipt(snapshotsByHash, referencedSnapshots)
+  if (!matchesSnapshotStagingReceipt(exportedSnapshots.staged, staged)) {
+    throw new Error("Latest backup contains undeclared or incorrectly identified staged Exchange truth snapshots.")
+  }
+  // Staging attests neither delivery nor certification. A stored-only row must
+  // still be a genuine supported snapshot, not just arbitrary hashable JSON.
+  if (staged) for (const [hash, snapshot] of snapshotsByHash) {
+    if (referencedSnapshots.has(hash)) continue
+    const raw = snapshot.snapshot_kind === "fcuno_raw"
+    const keys = raw ? ["contacts", "groups", "members"] : ["contacts", "groups", "members", "invalidContacts", "skippedInvalidContacts", "duplicateContacts"]
+    const document = asRecord(JSON.parse(String(snapshot.canonical_json)), "Staged snapshot")
+    if ((!raw && snapshot.snapshot_kind !== "fcuno_exchange_projection") || snapshot.schema_version !== 1 ||
+        typeof snapshot.created_at !== "string" || !Number.isFinite(Date.parse(snapshot.created_at)) ||
+        !hasExactKeySet(document, raw ? [...keys, "schema"] : keys) || (raw && document.schema !== "fcuno.addressbook.raw/v1") ||
+        !keys.every(key => Array.isArray(document[key])) ||
+        !exactRecordValues(snapshot.item_counts, Object.fromEntries(keys.map(key => [key, (document[key] as unknown[]).length])))) {
+      throw new Error("Latest backup contains an invalid staged Exchange truth snapshot.")
+    }
   }
 
   const ledgerHead = ledgerRows.at(-1)

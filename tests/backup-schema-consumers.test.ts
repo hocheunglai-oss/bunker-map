@@ -5,6 +5,7 @@ import test from "node:test"
 import { transformSync } from "esbuild"
 import { CREATION_MIGRATION, RECOVERY_MIGRATION, parsePricingBackupSchemaVersion, pricingBackupSchemaFromArtifact, pricingBackupSchemaFromInventory, pricingBackupSchemaVersion } from "../lib/backupPricingSchema.mjs"
 import * as attendance from "../lib/backupAttendanceSchema.mjs"
+import * as coverage from "../lib/backupSnapshotCoverage.mjs"
 import { annualColumns, annualMigration, annualSchema, annualTable } from "./fixtures/backup-annual.mjs"
 import { makeBackupFixture, rehashBackupFixture } from "./fixtures/backup-validation.mjs"
 
@@ -31,7 +32,7 @@ function bind(code: string, result: string, bindings: Record<string, unknown> = 
 const exporterConstants = slice(exporter, "const RETAINED_VERIFIED_BACKUP_COUNT", "function requireEnv")
 const healthConstants = slice(health, "const BACKUP_FOLDER_NAME", "function requireEnv")
 const validatorConstants = slice(validator, "const MINIMUM_V2_MIGRATION_HEAD", "const TOP_LEVEL_KEYS")
-const shared = { pricingBackupSchemaFromInventory, pricingBackupSchemaFromArtifact, pricingBackupSchemaVersion, parsePricingBackupSchemaVersion, ...attendance }
+const shared = { pricingBackupSchemaFromInventory, pricingBackupSchemaFromArtifact, pricingBackupSchemaVersion, parsePricingBackupSchemaVersion, ...attendance, ...coverage }
 const getContract = bind(healthConstants, "getBackupArtifactContract")
 const validatorContract = bind(validatorConstants, "getBackupContract")
 
@@ -253,4 +254,25 @@ test("actual body health verifier binds annual artifact proof to its compact Dri
   delete (oldProperties as { attendanceSchemaVersion?: string }).attendanceSchemaVersion
   assert.equal(verify(historical, oldBytes, oldProperties).sectionCount, Object.keys(historical.data).length,
     "real body health still validates historical higher-head artifacts without an annual schema or marker")
+})
+
+test("body health requires exact staged identities, supported documents, and an unchanged certified ledger", () => {
+  const verify = bind([healthConstants, slice(health, "function sha256", "async function checkDriveBackup")].join("\n"), "verifyBackupArtifact", { ...shared, createHash })
+  function check(change: (backup: ReturnType<typeof makeBackupFixture>) => void) {
+    const backup = makeBackupFixture(head, { stagedSnapshots: 2 })
+    backup.data.googleCalendarMetadata = [{ calendarId: "synthetic-calendar" }]
+    change(backup); rehashBackupFixture(backup); delete backup.counts.googleCalendarMetadata
+    const { integrity, ...payload } = backup
+    const digest = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex")
+    integrity.artifactSha256 = digest(JSON.stringify(payload))
+    const bytes = Buffer.from(JSON.stringify(backup))
+    return verify(backup, bytes, { backupSchema: "bunker-map-backup/v2", verificationStatus: "complete",
+      artifactSha256: integrity.artifactSha256, uploadedFileSha256: digest(bytes), fileByteLength: String(bytes.length),
+      truthHeadSequence: String(integrity.truth.checkpointBeforeExport.headSequence), truthHeadSha256: integrity.truth.checkpointBeforeExport.headSha256 })
+  }
+  assert.ok(check(() => {}).sectionCount > 0)
+  assert.throws(() => check(b => { delete b.integrity.truth.exportedSnapshots.staged }), /staged/)
+  assert.throws(() => check(b => { b.integrity.truth.exportedSnapshots.staged.identitiesSha256 = sha }), /staged/)
+  assert.throws(() => check(b => { b.data.outlookExchangeTruthSnapshots.at(-1).item_counts = {} }), /invalid staged/)
+  assert.throws(() => check(b => { b.data.outlookExchangeTruthSnapshots.shift() }), /no snapshot/)
 })
