@@ -32,7 +32,7 @@ test("all locked minimatch copies remain development-only and match the reviewed
     assert.equal(installed.version, entry.version, `${name}: installed source must match the audited lock`)
   }
   assert.equal(lock.packages[legacyPath].version, "3.1.5")
-  assert.equal(lock.packages[modernPath].version, "11.0.1")
+  assert.equal(lock.packages[modernPath].version, "11.0.8")
   const dependents = Object.entries(lock.packages).filter(([, entry]) => entry.dependencies?.minimatch)
   assert.deepEqual(dependents.map(([name]) => name).sort(), [
     "node_modules/@eslint/config-array", "node_modules/@eslint/eslintrc",
@@ -68,6 +68,9 @@ test("the only modern minimatch caller fixes options below the affected optimiza
   const modern = estreeRequire("minimatch")
   assert.equal(modern.minimatch("example.ts", "*.ts", { dot: true }), true)
   assert.equal(modern.minimatch("example.js", "*.ts", { dot: true }), false)
+  const literal = modern.escape("fixtures/quote[1].ts")
+  assert.equal(modern.minimatch("fixtures/quote[1].ts", literal), true)
+  assert.equal(modern.minimatch("fixtures/quote1.ts", literal), false)
   class CheckedMatcher extends modern.Minimatch {
     firstPhasePreProcess() { throw new Error("Affected optimizer entered") }
     secondPhasePreProcess() { throw new Error("Affected optimizer entered") }
