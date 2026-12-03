@@ -567,6 +567,15 @@ function extractBuyer(text: string) {
   return ""
 }
 
+// Adapters checking for conflicting labelled fields must use the same grammar as extraction.
+export function isEnquiryBuyerLabel(line: string) {
+  return BUYER_LABEL_PATTERN.test(line)
+}
+
+export function isEnquiryPortLabel(line: string) {
+  return PORT_LABEL_PATTERN.test(line) || /^\s*(?:at\s*[:：]|place(?:\s*[:：#\-\t]|\s+))/i.test(line)
+}
+
 export function parseEnquiryWorksheetGuess(
   text: string,
   options: EnquiryWorksheetParseOptions = {},

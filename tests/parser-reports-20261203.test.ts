@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { buildShortenedEnquiry, findEnquiryDates, normalizeRepeatedMassRanges } from "../lib/enquiryShortener"
-import { extractEnquiryPort, parseEnquiryWorksheetGuess } from "../lib/enquiryWorksheetParser"
+import { extractEnquiryPort, isEnquiryBuyerLabel, isEnquiryPortLabel, parseEnquiryWorksheetGuess } from "../lib/enquiryWorksheetParser"
 import { extractExplicitSpcFuelFields, parseSpcEnquiryText } from "../lib/spcEnquiryText"
 
 function worksheet(raw: string) {
@@ -15,6 +15,10 @@ test("an explicit Singapore inner anchorage counts as Singapore, without guessin
   assert.equal(parseSpcEnquiryText(raw).port, "SG")
   assert.equal(extractEnquiryPort("AGENT: Singapore inner anchorage services"), "")
   assert.equal(extractEnquiryPort("inner anchorage\nVLSFO 120MT"), "")
+  for (const label of ["At: Singapore", "Place: Singapore", "Supply port: Singapore"]) assert.ok(isEnquiryPortLabel(label))
+  assert.ok(isEnquiryBuyerLabel("For acct of: SAMPLE BUYER"))
+  assert.equal(isEnquiryBuyerLabel("Accountant: SAMPLE"), false)
+  assert.equal(isEnquiryPortLabel("Agent: Singapore"), false)
 })
 
 test("a complete numeric date is not a partial month-first date or a range ending in the year", () => {
