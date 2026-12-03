@@ -17,6 +17,9 @@ const hashSources = () => Object.fromEntries(sourceNames.map(name => [name, crea
 const sources = hashSources()
 const fields = "PORT: SINGAPORE\nETA: 12 JUL\nVLSFO 100MT"
 const cases = [
+  { id: "report-explicit-inner-anchorage", raw: "SAMPLE DAWN\nSINGAPORE inner anchorage\n300 mt VLSFO\n30 mt LSMGO\n25th Nov", vessel: "SAMPLE DAWN", imo: "", output: "sample dawn / singapore 25 nov / vlsfo 300mts / lsmgo 30mts" },
+  { id: "report-trailing-year", raw: "Sample 09/12/26\nBusan\n9/12/26\n120mt VLSFO", vessel: "SAMPLE 09", imo: "", output: "sample 09 / busan 9 dec / vlsfo 120mts" },
+  { id: "report-repeated-mt", raw: "VESSEL: SAMPLE HORIZON\nBUNKER PORT: SINGAPORE\nETA: 16TH DEC-31ST DEC\nLSFO: 950MT-1000MT\nLSMGO:20MT", vessel: "SAMPLE HORIZON", imo: "", output: "sample horizon / singapore 16 - 31 dec / vlsfo 950-1,000mts / lsmgo 20mts" },
   { id: "telephone-not-imo", raw: `VESSEL: ALPHA\nIMO: 9450670\nTEL: 9450674\n${fields}`, vessel: "ALPHA", imo: "", output: "alpha / singapore 12 jul / vlsfo 100mts", invalidImoWarning: true },
   { id: "embedded-ifo-name", raw: `VESSEL: CALIFORNIA\nIMO: 9450674\n${fields}`, vessel: "CALIFORNIA", imo: "9450674", output: "california / 9450674 / singapore 12 jul / vlsfo 100mts" },
   { id: "embedded-mt-name", raw: `VESSEL: SAMTONG\nIMO: 9450674\n${fields}`, vessel: "SAMTONG", imo: "9450674", output: "samtong / 9450674 / singapore 12 jul / vlsfo 100mts" },
@@ -42,7 +45,7 @@ const cases = [
     })),
   ),
 ]
-assert.equal(cases.length, 48)
+assert.equal(cases.length, 51)
 assert.equal(new Set(cases.map(item => item.id)).size, cases.length)
 
 async function main() {
@@ -120,7 +123,7 @@ async function main() {
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)) }
   assert.deepEqual(hashSources(), sources)
   const receipt = { sourceRoot: root, sources, sourceStable: true, contexts: 12, casesPerContext: cases.length, originalCaseIdsPreserved: 16, originalExpectedOutputChanges: ["actual-fuel-not-vessel"], cases: results.length, passed: results.length - failures.length, failures, results, scope: "Actual worksheet/parser; synthetic auth/port response/theme variables. Chromium/WebKit phone-width contexts, not physical iPhone or complete shell permission/theme verification.", externalRequests: 0, messages: 0, ownedResourcesClosed: true }
-  assert.equal(results.length, 576)
+  assert.equal(results.length, receipt.contexts * cases.length)
   writeFileSync(path.join(evidence, "results.json"), JSON.stringify(receipt, null, 2) + "\n")
   console.log(JSON.stringify({ contexts: receipt.contexts, cases: receipt.cases, passed: receipt.passed, failed: failures.length, evidence, ownedResourcesClosed: true }))
   assert.equal(failures.length, 0, "Actual worksheet parser correctness regressions")

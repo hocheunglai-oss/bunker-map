@@ -69,6 +69,22 @@ test("worksheet AI normalization preserves alternative ports instead of selectin
 })
 
 for (const source of ["enquiryworksheet", "spc"]) {
+  test(`${source}: reconcile only a sole reversed full numeric ETA, in the field and preview`, async () => {
+    for (const extra of ["", "\nAlternate date: 12 Sep"]) {
+      const h = harness(true, { vesselName: "SAMPLE", imo: "9594573", port: "busan", eta: "12 sep",
+        correctedOutput: "sample / 9594573 / busan 12 sep / vlsfo 120mts", vlsfo: "120mts", warnings: [] })
+      const response = await h.post(new Request("https://synthetic.invalid/api/parser-ai", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source, rawText: "VESSEL: SAMPLE\nIMO: 9594573\nBusan\n9/12/26\nVLSFO 120MT" + extra }),
+      }))
+      assert.equal(response.status, 200)
+      const body = await response.json()
+      assert.equal(body.fields.eta, extra ? "12 sep" : "9 dec")
+      assert.match(body.correctedOutput, extra ? /\b12 sep\b/i : /\b9 dec\b/i)
+      assert.equal(h.calls.length, 1)
+    }
+  })
+
   for (const separated of [false, true]) {
     test(`${source}: AI port fields and ${separated ? "separated" : "combined"} schedule preserve the approved Shanghai terminal qualifier`, async () => {
       const h = harness(true, {

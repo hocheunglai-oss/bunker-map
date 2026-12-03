@@ -68,6 +68,21 @@ push. Before any Vercel or Supabase mutation, verify the exact identifiers
 above. Chrome profile `Otto` is the final fallback only; an existing browser
 session is not a reason to bypass a verified API or CLI.
 
+## Enquiry parser report batches
+
+Every batch includes FCUNO Worksheet, SPC and ECO. Inspect their separate queues
+under each project's own identity. Train only from an owner's correction passed
+to AI review; leave reports awaiting the owner untouched. Reproduce the original
+and cleaned input, then fix shared extraction here once. Keep worksheet and SPC
+presentation in their adapters. Compare the stored examples before and after.
+
+For each relevant shared change, update ECO's reviewed immutable vendor pin in
+its own repository, not a second set of extraction rules. Use synthetic examples
+there, never raw private reports. Test explicit versus missing ports, ambiguous
+dates and product quantities through each adapter. ECO's confirmation rules
+remain stricter than FCUNO/SPC presentation. Verify the intended releases, then
+close only the processed, unchanged report versions in their originating queue.
+
 ## Continuing releases with the known development-tool warning
 
 On 15 October 2026, Otto instructed: "Keep deploying dont ask me again" for the

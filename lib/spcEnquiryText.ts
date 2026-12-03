@@ -5,6 +5,7 @@ import {
   findEnquiryDates,
   formatVlsfoMaxRemark,
   normalizeEnquiryQuantityNumber,
+  normalizeRepeatedMassRanges,
   replaceHsfoWithRmk,
   type VlsfoMaxRemark,
 } from "@/lib/enquiryShortener"
@@ -238,6 +239,7 @@ function classifyFuel(value: string): SpcFuelKey | "" {
 }
 
 function extractQuantity(value: string) {
+  value = normalizeRepeatedMassRanges(value)
   const unit = String.raw`(?:m\s*\.?\s*tons?|m\s*t|mt|mts|tons?|c\s*\.?\s*b\s*\.?\s*m|k\s*\.?\s*l|[吨噸])`
   const range = value.match(new RegExp(String.raw`\b(\d+(?:[,.]\d+)?)\s*(?:-|to)\s*(\d+(?:[,.]\d+)?)\s*${unit}(?=$|[^A-Za-z0-9])`, "i"))
   if (range) {
