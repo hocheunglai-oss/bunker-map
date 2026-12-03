@@ -128,8 +128,18 @@ export function normalizeEnquiryQuantityNumber(value: string) {
   return normalized
 }
 
+export function normalizeRepeatedMassRanges(value: string) {
+  const repeated = /\b(\d+(?:[,.]\d+)*)[ \t]*(?:MTS?|metric[ \t]+tonnes?)\b[ \t]*(-|~|to|\/)[ \t]*(\d+(?:[,.]\d+)*)[ \t]*(?:MTS?|metric[ \t]+tonnes?)\b/gi
+  return value.split("\n").map(line => line.replace(repeated, (match, first: string, separator: string, last: string) => {
+    // A slash may instead delimit amounts for separate grades or an explicit quantity list.
+    if (separator === "/" && (/^\s*(?:qty|qtty|quantit(?:y|ies))\b/i.test(line) ||
+      new Set(productMatches(line).map(item => item.product)).size > 1)) return match
+    return `${first}-${last} MT`
+  })).join("\n")
+}
+
 export function normalizeEnquiryQuantityText(value: string) {
-  return value.replace(
+  return normalizeRepeatedMassRanges(value).replace(
     /\b(\d+(?:[,.]\d+)?)\s*(?:[-/]\s*(\d+(?:[,.]\d+)?))?\s*(mt|mts)\b/gi,
     (_match, first: string, second: string | undefined) => {
       const quantity = second
@@ -279,7 +289,13 @@ export function findEnquiryDates(value: string) {
     .replace(/\[[^\]]*\d{1,2}:\d{2}[^\]]*\]/g, " ")
     // Repair a split two-digit ordinal only when followed by an explicit month.
     .replace(new RegExp(`\\b([0-3])[ \\t]+(\\d)(?=(?:st|nd|rd|th)[ \\t]+(?:of[ \\t]+)?(?:${MONTH_NAME_PATTERN})\\b)`, "gi"), "$1$2")
-  const normalized = withoutImpossibleSuppliedYearDates(dateInput)
+  // Consume the full numeric date before the yearless shorthand matchers can
+  // read its prefix or interpret a two-digit year as the end of a range.
+  const numericDate = new RegExp(`(?<![\\d.])(?<!\\d{4}[./])(\\d{1,2})([./])(\\d{1,2})\\2(\\d{4}|\\d{2})\\b(?!\\s*${QUANTITY_UNIT_PATTERN}(?=$|[^A-Za-z0-9]))`, "gi")
+  const fullYears = dateInput.replace(numericDate, (_match, a: string, sep: string, b: string, year: string) =>
+    `${a}${sep}${b}${sep}${year.length === 2 ? "20" : ""}${year}`)
+  const normalized = withoutImpossibleSuppliedYearDates(fullYears).replace(numericDate, (_match, a: string, _sep: string, b: string) =>
+    normalizeDate(a, b) || normalizeDate(b, a))
   const dates: string[] = []
   const monthNamePattern = MONTH_NAME_PATTERN
 
@@ -1038,7 +1054,7 @@ export function excludeEnquiryProductMetadata(text: string) {
 }
 
 function extractProducts(text: string, autoDetectVlsfoRemarks: boolean) {
-  const lines = normalizeInput(excludeEnquiryProductMetadata(text))
+  const lines = normalizeRepeatedMassRanges(normalizeInput(excludeEnquiryProductMetadata(text)))
     .split("\n")
     .map(cleanSpaces)
     .map(stripOperationalRateClause)

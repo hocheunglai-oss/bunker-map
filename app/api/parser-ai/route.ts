@@ -469,6 +469,7 @@ function buildInstructions(source: ParserAiSource) {
     "When multiple candidate ports are listed, include every port and its own window in one schedule segment joined by uppercase OR. Copy each port name from the raw enquiry exactly before normalizing its spelling; never substitute a different port.",
     "When the raw enquiry explicitly labels alternative Case 1, Case 2, and similar choices, join their port/date schedules with uppercase OR instead of and, and do not repeat identical fuel quantities.",
     "Preserve Busan New Port as busan new port; do not shorten it to busan. Normalize an open-ended numeric date such as 7/28~ to 28 jul and omit the dangling tilde when no end date is supplied.",
+    "Read a complete slash or dot numeric date with a trailing year as day/month/year when both orders are possible (09/12/26 = 9 Dec); use month/day when the second number is above 12. Mention genuinely ambiguous dates for confirmation; do not use the year as an end day.",
     "Classify explicit VLSFO/VSLFO/LSMFO/LSFO/0.5 as VLSFO. Treat VSLFO as a typo for VLSFO and LS200CST as low-sulphur VLSFO. Do not convert VLSFO into HSFO because of nearby quantity numbers.",
     "RMG180, RMG380, 120CST, and 180CST alone do not prove sulphur class. Use the explicit VLSFO/LSFO/0.5 or HSFO/HFO/IFO/3.5 context; 3.5% RMG380 is HSFO.",
     "RMG 380 with explicit 0.5% sulphur is VLSFO, never HSFO.",
@@ -574,6 +575,20 @@ function applyExplicitWorksheetDateRange(output: string, sourceText: string, por
   }
 }
 
+function reconcileReversedNumericEta(sourceText: string, draft: ParserAiDraft) {
+  const match = sourceText.match(/^[ \t]*(?:(?:eta|date|delivery date)[ \t]*:?[ \t]*)?(\d{1,2})([./])(\d{1,2})\2(\d{4}|\d{2})[ \t]*$/im)
+  if (!match || Number(match[1]) > 12 || Number(match[3]) > 12 || Number(match[1]) === Number(match[3])) return draft
+  const dates = findEnquiryDates(sourceText)
+  const expected = findEnquiryDates(match[0])[0]
+  const reversed = findEnquiryDates(`${match[3]}/${match[1]}/${match[4]}`)[0]
+  if (!expected || !reversed || dates.length !== 1 || dates[0] !== expected ||
+    cleanText(draft.eta).toLowerCase().replace(/^sg\s+/, "") !== reversed) return draft
+  const tail = new RegExp(`\\b${reversed}$`, "i")
+  const correctedOutput = draft.correctedOutput.split("/").map((part, index) =>
+    index > 0 && findEnquiryDates(part).join() === reversed ? part.trimEnd().replace(tail, expected) : part)
+  return { ...draft, eta: draft.eta.trim().replace(tail, expected), correctedOutput: correctedOutput.map(part => part.trim()).join(" / ") }
+}
+
 function normalizeOutputForSource(
   source: ParserAiSource,
   rawText: string,
@@ -584,6 +599,7 @@ function normalizeOutputForSource(
   let reconciledDraft = source === "spc"
     ? reconcileExplicitSpcFuels(sourceText, draft)
     : draft
+  reconciledDraft = reconcileReversedNumericEta(sourceText, reconciledDraft)
   const deterministicGuess = parseEnquiryWorksheetGuess(sourceText, {
     detectBuyer: source !== "spc",
   })
