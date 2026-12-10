@@ -3,6 +3,7 @@ import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@/lib/passwordPolicy"
 import {
   OUTLOOK_ADDIN_COOKIE_NAME,
   createOutlookAddinAdminSession,
+  createOutlookAddinSessionFromWebLogin,
   expiredOutlookAddinCookieOptions,
   getAdminRequestBearerToken,
   getOutlookAddinRequestCookieToken,
@@ -179,6 +180,31 @@ export async function POST(request: Request) {
         session.expiresAt,
       )
     } catch (error) {
+      return errorResponse(error)
+    }
+  }
+
+  if (action === "continue-web-session") {
+    if (!request.headers.get("origin") || request.headers.has("authorization")) {
+      return jsonError("INVALID_ORIGIN", "Invalid request origin.", 403)
+    }
+
+    try {
+      const session = await createOutlookAddinSessionFromWebLogin()
+      try {
+        await verifyOutlookPermission(request.url, session.token)
+      } catch (error) {
+        await revokeDatabaseAdminSession(session.token)
+        throw error
+      }
+      return NextResponse.json(
+        { success: true, token: session.token, expiresAt: session.expiresAt },
+        { headers: privateHeaders() },
+      )
+    } catch (error) {
+      if (error instanceof Error && error.message === "Unauthorized") {
+        return jsonError("SIGN_IN_REQUIRED", "Sign in at fcuno.com in this browser, then try again.", 401)
+      }
       return errorResponse(error)
     }
   }
@@ -384,6 +410,7 @@ export async function GET(request: Request) {
           </label>
           <button id="loginButton" type="submit">Sign in</button>
         </form>
+        <p><button id="continueWebButton" type="button">Continue with FC Uno web sign-in</button></p>
       </section>
       <section id="resetPanel" hidden>
         <h1>Set a new password</h1>
@@ -430,13 +457,13 @@ export async function GET(request: Request) {
           button.disabled = Boolean(busy);
         }
 
-        async function postAuth(payload, token) {
+        async function postAuth(payload, token, useWebSession) {
           var headers = { "Content-Type": "application/json" };
           if (token) headers.Authorization = "Bearer " + token;
           var response = await fetch(AUTH_URL, {
             method: "POST",
             cache: "no-store",
-            credentials: "omit",
+            credentials: useWebSession ? "same-origin" : "omit",
             headers: headers,
             body: JSON.stringify(payload)
           });
@@ -462,9 +489,27 @@ export async function GET(request: Request) {
           }));
         }
 
+        var continueWebButton = document.getElementById("continueWebButton");
+        continueWebButton.addEventListener("click", async function () {
+          setBusy(continueWebButton, true);
+          setBusy(loginButton, true);
+          setMessage("");
+          try {
+            var data = await postAuth({ action: "continue-web-session" }, null, true);
+            if (!data.token || !data.expiresAt) throw new Error("FC Uno returned an invalid sign-in session.");
+            await sendAuthenticatedSession(data);
+          } catch (error) {
+            setMessage(error && error.message ? error.message : "FC Uno sign-in failed.");
+          } finally {
+            setBusy(continueWebButton, false);
+            setBusy(loginButton, false);
+          }
+        });
+
         loginForm.addEventListener("submit", async function (event) {
           event.preventDefault();
           setBusy(loginButton, true);
+          setBusy(continueWebButton, true);
           setMessage("");
           try {
             var data = await postAuth({
@@ -492,6 +537,7 @@ export async function GET(request: Request) {
             setMessage(error && error.message ? error.message : "FC Uno sign-in failed.");
           } finally {
             setBusy(loginButton, false);
+            setBusy(continueWebButton, false);
           }
         });
 
