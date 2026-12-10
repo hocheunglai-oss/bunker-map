@@ -6,6 +6,7 @@ import {
   OUTLOOK_ADDIN_SESSION_DURATION_SECONDS,
   createAdminSessionToken,
   createDatabaseAdminSession,
+  createOutlookWebChildSession,
   getDatabaseAdminSession,
   getAdminSessionExpiry,
   hashAdminSessionToken,
@@ -211,4 +212,69 @@ test("forced password rotation rejects short and oversized passwords", () => {
     getAdminPasswordValidationError("x".repeat(257)) || "",
     /no more than 256/,
   )
+})
+
+test("website-derived Outlook sessions are limited to Outlook and expire with their parent", async (context) => {
+  const parentId = "20000000-0000-4000-8000-000000000001"
+  const childId = "20000000-0000-4000-8000-000000000002"
+  const userId = "10000000-0000-4000-8000-000000000001"
+  const now = new Date()
+  const parentExpiry = new Date(now.getTime() + 60 * 60 * 1000).toISOString()
+  const childExpiry = new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString()
+  let parentRevoked = false
+  let capturedHash = ""
+  let lookups = 0
+  const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://outlook-session-test.supabase.co"
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key"
+  context.after(() => {
+    if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl
+    if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey
+  })
+
+  context.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    assert.equal(url.hostname, "outlook-session-test.supabase.co")
+    if (url.pathname.endsWith("/rpc/create_admin_session")) {
+      const body = JSON.parse(String(init?.body))
+      assert.equal(body.p_admin_user_id, userId)
+      assert.equal(body.p_observed_user_updated_at, now.toISOString())
+      assert.equal(body.p_duration_seconds, 8 * 60 * 60)
+      capturedHash = body.p_token_hash
+      return Response.json({ id: childId, expires_at: childExpiry })
+    }
+
+    lookups += 1
+    assert.equal(init?.method, "GET")
+    assert.equal(url.searchParams.get("revoked_at"), "is.null")
+    assert.match(String(url.searchParams.get("expires_at")), /^gt\./)
+    if (url.searchParams.get("id")) {
+      assert.equal(url.searchParams.get("id"), "eq." + parentId)
+      assert.equal(url.searchParams.get("admin_user_id"), "eq." + userId)
+      return Response.json(parentRevoked ? null : { expires_at: parentExpiry })
+    }
+
+    assert.equal(url.searchParams.get("token_hash"), "eq." + capturedHash)
+    return Response.json({
+      id: childId,
+      admin_user_id: userId,
+      created_at: now.toISOString(),
+      last_seen_at: now.toISOString(),
+      expires_at: childExpiry,
+      revoked_at: null,
+    })
+  })
+
+  const { token } = await createOutlookWebChildSession(userId, now.toISOString(), parentId)
+  assert.equal(capturedHash, hashAdminSessionToken(token))
+  assert.equal(await getDatabaseAdminSession(token), null)
+  assert.equal(lookups, 0)
+  assert.equal((await getDatabaseAdminSession(token, { allowOutlookWebSession: true }))?.expiresAt, parentExpiry)
+  assert.equal(lookups, 2)
+  parentRevoked = true
+  assert.equal(await getDatabaseAdminSession(token, { allowOutlookWebSession: true }), null)
 })

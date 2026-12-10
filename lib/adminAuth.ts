@@ -17,6 +17,7 @@ import {
   ADMIN_SESSION_DURATION_SECONDS,
   OUTLOOK_ADDIN_SESSION_DURATION_SECONDS,
   createDatabaseAdminSession,
+  createOutlookWebChildSession,
   getDatabaseAdminSession,
   revokeDatabaseAdminSession,
   revokeDatabaseAdminSessionAndLinkedSpcSessions,
@@ -185,6 +186,7 @@ type ResolvedAdminSession = {
   sessionId: string | null
   authTime: string | null
   expiresAt: string | null
+  credentialUpdatedAt: string | null
 }
 
 function unresolvedAdminSession(
@@ -196,14 +198,16 @@ function unresolvedAdminSession(
     sessionId: null,
     authTime: null,
     expiresAt: null,
+    credentialUpdatedAt: null,
   }
 }
 
 async function resolveAdminSessionToken(
   token: string,
   pages: AdminPageDefinition[],
+  allowOutlookWebSession = false,
 ): Promise<ResolvedAdminSession> {
-  const databaseSession = await getDatabaseAdminSession(token)
+  const databaseSession = await getDatabaseAdminSession(token, { allowOutlookWebSession })
   if (!databaseSession) {
     return unresolvedAdminSession(pages)
   }
@@ -231,6 +235,7 @@ async function resolveAdminSessionToken(
     sessionId: databaseSession.id,
     authTime: databaseSession.createdAt,
     expiresAt: databaseSession.expiresAt,
+    credentialUpdatedAt: databaseUser.credentialUpdatedAt,
   }
 }
 
@@ -294,14 +299,12 @@ async function resolveOutlookAddinRequestSession(
   request: Request,
 ): Promise<ResolvedAdminSession> {
   const authorization = request.headers.get("authorization")
-  if (authorization !== null) {
-    return resolveAdminRequestSession(request)
-  }
-
-  const token = getOutlookAddinRequestCookieToken(request)
+  const token = authorization !== null
+    ? getAdminRequestBearerToken(request)
+    : getOutlookAddinRequestCookieToken(request)
   if (!token) return resolveAdminSession()
 
-  return resolveAdminSessionToken(token, await getDiscoveredAdminPages())
+  return resolveAdminSessionToken(token, await getDiscoveredAdminPages(), true)
 }
 
 function requireAuthenticatedResolvedSession(
@@ -496,4 +499,14 @@ export async function createOutlookAddinAdminSession(user: {
     user.credentialUpdatedAt,
     OUTLOOK_ADDIN_SESSION_DURATION_SECONDS,
   )
+}
+
+
+export async function createOutlookAddinSessionFromWebLogin() {
+  const resolved = requireAuthenticatedResolvedSession(await resolveAdminSession())
+  const { adminUserId, sessionId, credentialUpdatedAt, publicSession } = resolved
+  if (!adminUserId || !sessionId || !credentialUpdatedAt) throw new Error("Unauthorized")
+  if (!hasAdminPagePermission(publicSession, "email-templates", "view")) throw new Error("Forbidden")
+
+  return createOutlookWebChildSession(adminUserId, credentialUpdatedAt, sessionId)
 }

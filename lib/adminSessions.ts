@@ -9,6 +9,8 @@ export const ADMIN_SESSION_DURATION_SECONDS = 60 * 60 * 24 * 400
 export const OUTLOOK_ADDIN_SESSION_DURATION_SECONDS =
   ADMIN_SESSION_DURATION_SECONDS
 
+const OUTLOOK_WEB_SESSION_DURATION_SECONDS = 8 * 60 * 60
+const OUTLOOK_WEB_SESSION_PREFIX = "outlookweb_"
 const ADMIN_SESSION_TOKEN_BYTES = 32
 const ADMIN_SESSION_TOUCH_INTERVAL_MS = 60 * 60 * 1000
 
@@ -59,6 +61,11 @@ export function createAdminSessionToken() {
   return randomBytes(ADMIN_SESSION_TOKEN_BYTES).toString("base64url")
 }
 
+function readOutlookWebSessionParent(token: string) {
+  const match = /^outlookweb_([0-9a-f]{8})_([0-9a-f]{4})_([0-9a-f]{4})_([0-9a-f]{4})_([0-9a-f]{12})_[A-Za-z0-9_-]{43}$/.exec(token)
+  return match ? match.slice(1).join("-") : null
+}
+
 export function hashAdminSessionToken(token: string) {
   return createHash("sha256").update(token, "utf8").digest("hex")
 }
@@ -102,6 +109,7 @@ export async function createDatabaseAdminSession(
   adminUserId: string,
   observedUserUpdatedAt: string,
   durationSeconds = ADMIN_SESSION_DURATION_SECONDS,
+  outlookWebParentSessionId?: string,
 ) {
   // Keep the application-side duration guard for fast feedback. The RPC
   // repeats this validation and calculates the authoritative expiry using the
@@ -115,7 +123,13 @@ export async function createDatabaseAdminSession(
     throw new Error("The verified admin-user version is invalid.")
   }
 
-  const token = createAdminSessionToken()
+  const randomToken = createAdminSessionToken()
+  const token = outlookWebParentSessionId
+    ? OUTLOOK_WEB_SESSION_PREFIX + outlookWebParentSessionId.replaceAll("-", "_") + "_" + randomToken
+    : randomToken
+  if (outlookWebParentSessionId && readOutlookWebSessionParent(token) !== outlookWebParentSessionId) {
+    throw new Error("Unauthorized")
+  }
   const tokenHash = hashAdminSessionToken(token)
   const supabase = getServiceClient()
   const { data, error } = await supabase
@@ -137,10 +151,28 @@ export async function createDatabaseAdminSession(
   }
 }
 
+export function createOutlookWebChildSession(
+  adminUserId: string,
+  credentialUpdatedAt: string,
+  parentSessionId: string,
+) {
+  return createDatabaseAdminSession(
+    adminUserId,
+    credentialUpdatedAt,
+    OUTLOOK_WEB_SESSION_DURATION_SECONDS,
+    parentSessionId,
+  )
+}
+
 export async function getDatabaseAdminSession(
   token: string,
+  { allowOutlookWebSession = false } = {},
 ): Promise<DatabaseAdminSession | null> {
   if (!isPlausibleSessionToken(token)) return null
+  const parentSessionId = readOutlookWebSessionParent(token)
+  if (token.startsWith(OUTLOOK_WEB_SESSION_PREFIX) && (!allowOutlookWebSession || !parentSessionId)) {
+    return null
+  }
 
   const now = new Date()
   const supabase = getServiceClient()
@@ -157,7 +189,20 @@ export async function getDatabaseAdminSession(
 
   const row = data as AdminSessionRow
   let expiresAt = row.expires_at
-  if (shouldRenewAdminSession(now, row.last_seen_at, row.expires_at)) {
+  if (parentSessionId) {
+    const { data: parent, error: parentError } = await supabase
+      .from("admin_sessions")
+      .select("expires_at")
+      .eq("id", parentSessionId)
+      .eq("admin_user_id", row.admin_user_id)
+      .is("revoked_at", null)
+      .gt("expires_at", now.toISOString())
+      .maybeSingle()
+
+    if (parentError) throw parentError
+    if (!parent) return null
+    if (Date.parse(parent.expires_at) < Date.parse(expiresAt)) expiresAt = parent.expires_at
+  } else if (shouldRenewAdminSession(now, row.last_seen_at, row.expires_at)) {
     const renewedExpiry = getAdminSessionExpiry(now)
     const { data: renewedSession, error: renewalError } = await supabase
       .from("admin_sessions")
