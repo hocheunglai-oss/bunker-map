@@ -115,6 +115,7 @@ const permission=new URL(location.href).searchParams.get("permission")||"edit";w
             buffer:xlsx.write(workbook,{bookType:"xlsx",type:"buffer"}),
           })
           await review.getByText("1 on the calendar · 1 to add",{exact:true}).waitFor()
+          assert.equal(await review.getByLabel("Choose an S&P schedule workbook").evaluate(input=>input.files?.[0]?.name),"synthetic-platts-schedule.xlsx")
           await checkDialog("Review Platts Schedule","Apply Dates")
           await page.screenshot({path:join(output,`${prefix}-platts-review.png`),fullPage:true})
           await button("Apply Dates").click()

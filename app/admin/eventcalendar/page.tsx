@@ -2275,7 +2275,6 @@ export default function EventCalendarPage() {
                 disabled={plattsReading || calendarMutationPending}
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0]
-                  event.currentTarget.value = ""
                   if (file) void loadPlattsWorkbook(file)
                 }}
                 style={{ boxSizing: "border-box", maxWidth: "100%", marginTop: "4px" }}
