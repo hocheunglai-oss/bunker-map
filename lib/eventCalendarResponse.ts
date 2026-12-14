@@ -1,4 +1,5 @@
 import type { OfficeCalendarEvent } from "@/data/eventCalendar"
+import { isPlattsClose, isPlattsEvent } from "@/lib/eventCalendarPlatts"
 import { EVENT_CALENDAR_PROTOCOL_VERSION, isCalendarHoliday, type EventCalendarOperation } from "@/lib/eventCalendarProtocol"
 
 type RecordValue = Record<string, unknown>
@@ -50,6 +51,7 @@ export function validateEventCalendarPayload(value: unknown): EventCalendarPaylo
       !validDate(event.startDate) || !validDate(event.endDate) || event.endDate < event.startDate ||
       typeof event.title !== "string" || !event.title.trim() || !stringList(event.people) || !stringList(event.tags) ||
       (event.uncertainPeople !== undefined && !stringList(event.uncertainPeople)) ||
+      (Object.hasOwn(event, "plattsClose") && (!isPlattsEvent(event) || !isPlattsClose(event.plattsClose))) ||
       (Object.hasOwn(event, "cancelled") && (event.cancelled !== true || isCalendarHoliday(event))) ||
       (event.eventType !== undefined && (typeof event.eventType !== "string" || !["Public Holiday", "Leave or Travel", "Meeting", "Meeting Room", "Unclassified"].includes(event.eventType)))) invalid()
     ids.add(event.id)

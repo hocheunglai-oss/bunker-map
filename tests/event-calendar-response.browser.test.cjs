@@ -63,6 +63,64 @@ const permission=new URL(location.href).searchParams.get("permission")||"edit";w
     async function openEmail(){await button("Event calendar settings").click();await button("Edit Email List").click();await email().waitFor();await checkDialog("Event Update Email Recipients","Save")}
     async function openPeople(){await button("Event calendar settings").click();await button("Edit People List").click();await page.getByRole("heading",{name:"People Columns",exact:true}).waitFor();await checkDialog("People Columns","Save People")}
     async function load(){await page.goto(`${origin}/admin/eventcalendar?permission=${permission}`);await page.getByText("SYNTHETIC VERIFIED EVENT",{exact:true}).waitFor()}
+    async function checkPlattsCalendar(){
+      const title="PLATTS STARTS AT 12:00"
+      const source="https://www.spglobal.com/energy/en/pricing-benchmarks/our-methodology/holiday"
+      const nextDate=(offset)=>new Date(Date.parse(`${today}T00:00:00Z`)+offset*86400000).toISOString().slice(0,10)
+      const existing={id:"platts-existing",title,startDate:nextDate(5),endDate:nextDate(5),people:[],tags:[],plattsClose:{time:"12:30",sourceUrl:source}}
+      const payload=initial()
+      payload.events[0].endDate=nextDate(3)
+      payload.events.push(existing)
+      payload.people=["VL","SC","OL","KZ","CY","MY","ML","NN","DT","LL","LC","JZ","KI"]
+      reset(payload)
+      access=permission
+      if(permission==="none"||permission==="signedout"){
+        await page.goto(`${origin}/admin/eventcalendar?permission=${permission}`)
+        await page.getByText("Access Denied",{exact:true}).waitFor()
+        assert.equal(await page.getByText(title,{exact:true}).count(),0)
+        assert.equal(reads,0)
+      }else{
+        await load()
+        const marketRow=page.getByRole("row").filter({hasText:title})
+        const close=marketRow.getByText("MOC close 12:30 HKT",{exact:true})
+        const link=marketRow.getByRole("link",{name:"S&P source"})
+        await close.waitFor()
+        assert.equal(await marketRow.locator("td").count(),2,"unassigned market timing spans the staff columns")
+        assert.equal(await link.getAttribute("href"),source)
+        for(const locator of [marketRow.getByText(title,{exact:true}),close,link]){
+          assert.equal(await locator.evaluate(element=>{
+            const bounds=element.getBoundingClientRect()
+            return element.contains(document.elementFromPoint(bounds.right-2,bounds.top+bounds.height/2))
+          }),true,"the name, closing time and source must be readable without horizontal scrolling")
+        }
+        await page.screenshot({path:join(output,`${prefix}-platts-${permission}.png`),fullPage:true})
+        if(permission==="edit"){
+          await button("Add Event").click()
+          await button("Add Platts Dates").click()
+          await checkDialog("Add Platts Dates","Save Dates")
+          await page.screenshot({path:join(output,`${prefix}-platts-editor.png`),fullPage:true})
+          await page.getByLabel("Dates",{exact:true}).fill("2027-02-30")
+          await button("Save Dates").click()
+          const error=page.getByRole("alert").getByText("Enter valid dates in YYYY-MM-DD format.")
+          await error.waitFor()
+          assert.equal(await error.evaluate(element=>getComputedStyle(element).color),"rgb(215, 0, 21)")
+          assert.equal(writes,0)
+          await page.getByLabel("Dates",{exact:true}).fill(`${existing.startDate}\n${nextDate(6)}, ${nextDate(6)}`)
+          await page.getByLabel("MOC close (HKT)",{exact:true}).fill("12:45")
+          await page.getByLabel("Official S&P source link",{exact:true}).fill(source)
+          await button("Save Dates").click()
+          await page.getByRole("status").getByText("2 Platts dates saved.").waitFor()
+          assert.equal(writes,1)
+          assert.deepEqual(sideEffects,[])
+          const saved=row.payload.events.filter(event=>event.title===title)
+          assert.deepEqual(saved.map(event=>event.startDate),[existing.startDate,nextDate(6)])
+          assert.equal(saved[0].id,existing.id)
+          assert.equal(saved.every(event=>event.plattsClose.time==="12:45"),true)
+          await load()
+          assert.equal(await page.getByText("MOC close 12:45 HKT",{exact:true}).count(),2)
+        }
+      }
+    }
     const eventTitle=()=>page.getByText("SYNTHETIC VERIFIED EVENT",{exact:true})
     async function checkCancellationText(){
       const mark=page.getByText("(CANCELLED)",{exact:true});await mark.waitFor()
@@ -71,6 +129,9 @@ const permission=new URL(location.href).searchParams.get("permission")||"edit";w
       assert.equal(await eventTitle().evaluate(el=>getComputedStyle(el).textDecorationLine),"none","cancelled title has no underline or strike-through")
     }
     try{
+      await checkPlattsCalendar()
+      reset()
+      access=permission
       if(permission==="none"||permission==="signedout"){await page.goto(`${origin}/admin/eventcalendar?permission=${permission}`);await page.getByText("Access Denied",{exact:true}).waitFor();assert.equal(reads,0);assert.equal(writes,0)}
       else {await load();assert.equal(await eventTitle().evaluate(el=>getComputedStyle(el).textDecorationLine),"none","active title is plain text in both permission modes");if(permission==="view"){await button("Event calendar settings").click();assert.equal(await button("Edit Email List").isDisabled(),true);assert.equal(await button("Edit People List").isDisabled(),true);reset({...initial(),events:[{...initial().events[0],cancelled:true}]});access="view";await load();await checkCancellationText();assert.equal(await button("SYNTHETIC VERIFIED EVENT").count(),0);assert.equal(writes,0)}
       else{
