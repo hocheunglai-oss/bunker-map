@@ -13,6 +13,9 @@ export function isImportableDingTalkPunch(punchTime: string) {
 }
 import { hktDateFromTimestamp, type AttendanceRawCheckType } from "@/lib/attendanceRules"
 
+const DINGTALK_REST_DAY_MESSAGE = "今日休息，打卡需申请"
+const DINGTALK_REPEAT_ARRIVAL_MESSAGE = "已经打过卡了，上班时间以最早打卡时间为准"
+
 export type AttendanceSyncPerson = {
   id: string
   dingtalkUserId: string
@@ -39,6 +42,19 @@ function cleanString(value: unknown, maxLength = 500) {
   return text ? text.slice(0, maxLength) : null
 }
 
+export function attendancePunchRejectionReason(record: DingTalkAttendanceRecord) {
+  if (!cleanString(record.id, 200)) return "missing DingTalk record ID"
+  if (record.invalidRecordType === "Security") return "DingTalk security rejection"
+  if (record.invalidRecordMsg === DINGTALK_REPEAT_ARRIVAL_MESSAGE) {
+    return record.sourceType === "ATM"
+      ? "machine repeat arrival without a qualifying earlier arrival"
+      : "repeat arrival from a non-machine source"
+  }
+  if (record.invalidRecordMsg === DINGTALK_REST_DAY_MESSAGE) return "unsupported DingTalk rest-day punch"
+  if (cleanString(record.invalidRecordType) || cleanString(record.invalidRecordMsg)) return "unrecognized DingTalk rejection"
+  return "unsupported punch direction"
+}
+
 function makeRecordKey(record: DingTalkAttendanceRecord, stableId: string) {
   const identity = {
     source: "dingtalk-attendance",
@@ -61,7 +77,7 @@ export function normalizeDingTalkPunch(
     !sourceCheckType &&
     record.sourceType === "ATM" &&
     record.invalidRecordType === "Other" &&
-    record.invalidRecordMsg === "今日休息，打卡需申请"
+    record.invalidRecordMsg === DINGTALK_REST_DAY_MESSAGE
   const checkType = restDayMachinePunch ? "Unclassified" : record.checkType
   const timestamp = Number(record.userCheckTime)
   const sourceRecordId = cleanString(record.id, 200)
@@ -110,7 +126,7 @@ export function normalizeDingTalkPunch(
         ? {
             normalizationReason: "dingtalk-rest-day",
             invalidRecordType: "Other",
-            invalidRecordMsg: "今日休息，打卡需申请",
+            invalidRecordMsg: DINGTALK_REST_DAY_MESSAGE,
           }
         : {}),
     },
@@ -151,7 +167,7 @@ export function classifyDingTalkPunches(
     const record = records[index]
     if (mapped[index] || cleanString(record.checkType) || record.sourceType !== "ATM" ||
         record.invalidRecordType !== "Other" ||
-        record.invalidRecordMsg !== "已经打过卡了，上班时间以最早打卡时间为准") continue
+        record.invalidRecordMsg !== DINGTALK_REPEAT_ARRIVAL_MESSAGE) continue
     const userId = cleanString(record.userId, 128)
     const person = userId ? people.get(userId) : undefined
     const id = cleanString(record.id, 200)

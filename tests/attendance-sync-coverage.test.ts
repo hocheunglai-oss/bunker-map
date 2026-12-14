@@ -121,6 +121,17 @@ test("repeat-arrival wording alone never suppresses missing, late, different-day
   }
 })
 
+test("a partial sync reports known provider rejection categories without raw messages or identities", async () => {
+  const { result } = await syncDuplicateRecords([
+    duplicateArrival,
+    { ...duplicateArrival, id: "security-record", invalidRecordType: "Security", invalidRecordMsg: "Private provider message" },
+  ])
+  assert.equal(result.status, "partial")
+  assert.match(result.errorSummary || "", /machine repeat arrival without a qualifying earlier arrival/)
+  assert.match(result.errorSummary || "", /DingTalk security rejection/)
+  assert.doesNotMatch(result.errorSummary || "", /Private provider message|security-record|ding-one/)
+})
+
 test("repeat-arrival exception stays restricted to identified ATM scans with the exact provider reason", async () => {
   for (const patch of [
     { invalidRecordType: "Security" }, { invalidRecordType: null },
