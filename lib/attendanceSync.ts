@@ -10,6 +10,7 @@ import {
 } from "@/lib/dingTalkAttendance"
 import { getAttendanceServiceClient } from "@/lib/attendanceData"
 import {
+  attendancePunchRejectionReason,
   isImportableDingTalkPunch,
   type AttendanceSyncPerson,
   classifyDingTalkPunches,
@@ -183,6 +184,7 @@ export async function runAttendanceSync(options: AttendanceSyncOptions = {}) {
           return at >= window.from.getTime() && at <= window.to.getTime()
         }
         let invalidCount = 0
+        const rejectionReasons = new Set<string>()
         for (let index = 0; index < mapped.length; index += 1) {
           const punch = mapped[index]
           if (punch && inRequestedWindow(punch)) continue
@@ -192,18 +194,20 @@ export async function runAttendanceSync(options: AttendanceSyncOptions = {}) {
           const timestamp = Number(record.userCheckTime)
           if (!Number.isFinite(timestamp) || timestamp < window.from.getTime() ||
               timestamp > window.to.getTime()) {
+            rejectionReasons.add("invalid or out-of-window timestamp")
             failureUnknown = true
             continue
           }
           const userId = typeof record.userId === "string"
             ? record.userId.trim().slice(0, 128) : String(record.userId ?? "").trim().slice(0, 128)
-          addFailureDate(personByDingTalkId.get(userId)?.id || null,
-            hktDateFromTimestamp(new Date(timestamp)))
+          const personId = personByDingTalkId.get(userId)?.id
+          rejectionReasons.add(personId ? attendancePunchRejectionReason(record) : "DingTalk user outside the requested batch")
+          addFailureDate(personId || null, hktDateFromTimestamp(new Date(timestamp)))
         }
         const normalizedAll = mapped.flatMap((punch) => punch && inRequestedWindow(punch) ? [punch] : [])
         const normalized = normalizedAll.filter((punch) => isImportableDingTalkPunch(punch.punch_time))
         if (invalidCount) {
-          errors.push(`${invalidCount} DingTalk record(s) had invalid or unmapped fields.`)
+          errors.push(`${invalidCount} DingTalk record(s) had invalid or unmapped fields. Detected ${[...rejectionReasons].sort().join(", ")}.`)
         }
         for (const insertBatch of batches(normalized, 1000)) {
           options.signal?.throwIfAborted()
