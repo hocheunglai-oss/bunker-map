@@ -52,14 +52,16 @@ test("both precise identities require their own account, staff code, BT group an
   assert.equal(hasManualEntryOnlyAttendancePolicy({ ...nn, adminUserId: ml.adminUserId }, "2026-11-02"), false)
 })
 
-test("linking DingTalk changes health classification but never retroactively auto-approves manual periods", () => {
+test("November requires manual review for the approved onboarding staff while they are unlinked", () => {
   for (const person of [nn, ml]) {
     for (const dingTalkUserId of [null, "", "   "]) {
-      assert.equal(hasManualEntryOnlyAttendancePolicy({ ...person, dingTalkUserId }, "2026-11-02"), true)
+      const unlinked = { ...person, dingTalkUserId }
+      assert.equal(hasManualEntryOnlyAttendancePolicy(unlinked, "2026-11-02"), true)
+      assert.equal(hasManualEntryOnlyAttendancePolicyForPeriod(unlinked, { year: 2026, month: 11 }), true)
     }
     const linked = { ...person, dingTalkUserId: "new-real-dingtalk-link" }
     assert.equal(hasManualEntryOnlyAttendancePolicy(linked, "2026-12-01"), false)
-    assert.equal(hasManualEntryOnlyAttendancePolicyForPeriod(linked, { year: 2026, month: 11 }), true)
+    assert.equal(hasManualEntryOnlyAttendancePolicyForPeriod(linked, { year: 2026, month: 11 }), false)
     assert.equal(hasManualEntryOnlyAttendancePolicyForPeriod(linked, { year: 2026, month: 12 }), false)
     assert.equal(hasManualEntryOnlyAttendancePolicyForPeriod(linked, { year: 2027, month: 1 }), false)
   }

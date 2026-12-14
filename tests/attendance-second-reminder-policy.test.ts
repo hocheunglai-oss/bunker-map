@@ -100,12 +100,13 @@ test("real second-reminder sender gives NN/ML truthful manual review wording and
   assert.equal(app.emails.length, 3, "retry must not send duplicate reminders")
 })
 
-test("later DingTalk links retain truthful reminder wording for historical manual periods", async () => {
+test("second reminders explain the usual synchronization checks for linked onboarding staff", async () => {
   const app = fixture(manualPeople.map(person => ({ ...person, dingTalkUserId: `later-${person.staffCode}` })))
   assert.equal((await app.send()).sent, 2)
   for (const email of app.emails) {
-    assert.match(email.html, /will not be automatically confirmed/)
-    assert.doesNotMatch(email.html, /SYSTEM CONFIRMED/)
+    assert.match(email.html, /SYSTEM CONFIRMED/)
+    assert.match(email.html, /once attendance synchronization has been verified/)
+    assert.doesNotMatch(email.html, /manual-entry attendance period/)
   }
 })
 

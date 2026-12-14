@@ -246,7 +246,7 @@ test("actual cron does not apply JZ's policy to a mismatched account tuple", asy
   assert.equal(body.jzSystemConfirmed, 0)
 })
 
-test("actual cron keeps manual-entry people out of automatic-confirmation requeries before and after linkage", async () => {
+test("actual cron requeries November onboarding staff once they have DingTalk links", async () => {
   for (const linked of [false, true]) {
     const requeries = [], confirmations = []
     const manual = manualEntryPeople.map(person => ({ ...person,
@@ -255,9 +255,6 @@ test("actual cron keeps manual-entry people out of automatic-confirmation requer
       period: { year: 2026, month: 11 }, people: [...manual, other],
       async requery({ people }) {
         requeries.push(people.map(person => person.id))
-        if (people.some(person => manual.some(entry => entry.id === person.id))) {
-          throw new Error("manual-period DingTalk requery must not block ordinary staff")
-        }
       },
       async confirm(scope) {
         confirmations.push(scope)
@@ -265,7 +262,7 @@ test("actual cron keeps manual-entry people out of automatic-confirmation requer
       },
     })
     assert.equal(response.status, 200)
-    assert.deepEqual(requeries, [[other.id], []])
+    assert.deepEqual(requeries, [linked ? [...manual.map(person => person.id), other.id] : [other.id], []])
     assert.deepEqual(confirmations, ["cyDingTalkException", "ordinary"])
     assert.equal(body.systemConfirmed, 1)
   }

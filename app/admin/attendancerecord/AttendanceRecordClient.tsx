@@ -658,9 +658,11 @@ function halfDayPunchValue(
   const signOut = showMorningPair && afternoonHomeOffice &&
     item.effectiveSignOut && (hktTimeFromTimestamp(item.effectiveSignOut) || "17:00") >= "17:00"
     ? null : item.effectiveSignOut
-  return [item.effectiveSignIn, signOut]
-    .filter((value): value is string => Boolean(value))
-    .map(displayTime)
+  return [
+    item.effectiveSignIn ? `IN ${displayTime(item.effectiveSignIn)}` : "",
+    signOut ? `OUT ${displayTime(signOut)}` : "",
+  ]
+    .filter(Boolean)
     .join("\n")
 }
 
@@ -1714,6 +1716,8 @@ export default function AttendanceRecordClient() {
                       </th>
                       {monthPeople.map((person) => {
                         const record = monthRecordMap.get(`${day.date}:${person.id}`)
+                        const inValue = recordCellValue(record, "in", day.holiday, viewNow)
+                        const outValue = recordCellValue(record, "out", day.holiday, viewNow)
                         return (
                           <Fragment key={`${day.date}:${person.id}`}>
                             <td className={recordCellTone(record, "in", day.holiday, viewNow)}>
@@ -1723,10 +1727,11 @@ export default function AttendanceRecordClient() {
                                   className={styles.cellButton}
                                   onClick={() => openLeave(person, day.date, "in", record, day.holiday)}
                                   aria-label={`Edit ${person.displayName} ${displayShortDate(day.date)} IN attendance`}
+                                  aria-description={inValue || undefined}
                                 >
-                                  {recordCellValue(record, "in", day.holiday, viewNow) || " "}
+                                  {inValue || " "}
                                 </button>
-                              ) : recordCellValue(record, "in", day.holiday, viewNow)}
+                              ) : inValue}
                             </td>
                             <td className={recordCellTone(record, "out", day.holiday, viewNow)}>
                               {canEdit ? (
@@ -1735,10 +1740,11 @@ export default function AttendanceRecordClient() {
                                   className={styles.cellButton}
                                   onClick={() => openLeave(person, day.date, "out", record, day.holiday)}
                                   aria-label={`Edit ${person.displayName} ${displayShortDate(day.date)} OUT attendance`}
+                                  aria-description={outValue || undefined}
                                 >
-                                  {recordCellValue(record, "out", day.holiday, viewNow) || " "}
+                                  {outValue || " "}
                                 </button>
-                              ) : recordCellValue(record, "out", day.holiday, viewNow)}
+                              ) : outValue}
                             </td>
                           </Fragment>
                         )

@@ -903,7 +903,7 @@ test("a fresh snapshot rejects JZ tuple, link, reminder or policy-source changes
   }
 })
 
-test("approved NN/ML manual-entry statements are never automatically approved in any scope", async () => {
+test("unlinked NN/ML November statements remain pending in every scope", async () => {
   for (const scope of ["all", "ordinary", "cyDingTalkException", "jzDingTalkException"] as const) {
     const app = fakeClient(manualNovemberInput())
     const before = structuredClone(app.tables)
@@ -928,13 +928,23 @@ test("manual-entry people do not block an ordinary colleague's fully verified co
   }
 })
 
-test("later DingTalk linkage cannot retroactively auto-approve NN/ML manual statements", async () => {
+test("linked NN/ML November statements still require verified full-month DingTalk coverage", async () => {
   const linkedPeople = manualEntryPeople.map(value => ({ ...value, dingtalk_user_id: `new-${value.staff_code}` }))
-  const app = fakeClient(manualNovemberInput([person, ...linkedPeople]))
-  const manualPending = structuredClone(app.tables.attendance_monthly_confirmations.slice(1))
-  assert.equal((await autoConfirmOverdueAttendance(app.client, manualNovemberNow)).systemConfirmed, 1)
-  assert.deepEqual(app.writes.map(value => value.person_id), [person.id])
-  assert.deepEqual(app.tables.attendance_monthly_confirmations.slice(1), manualPending)
+  const input = manualNovemberInput([person, ...linkedPeople])
+  const incomplete = fakeClient(input)
+  await assert.rejects(autoConfirmOverdueAttendance(incomplete.client, manualNovemberNow), /incomplete full-month/)
+  assert.deepEqual(incomplete.writes, [])
+
+  const requestedPeople = Object.fromEntries(input.people.map(value => [value.id, value.dingtalk_user_id]))
+  const app = fakeClient({
+    ...input,
+    syncHistory: input.syncHistory.map(run => ({
+      ...run, requested_people: requestedPeople, people_requested: input.people.length,
+    })),
+  })
+  assert.equal((await autoConfirmOverdueAttendance(app.client, manualNovemberNow)).systemConfirmed, 3)
+  assert.deepEqual(new Set(app.writes.map(value => value.person_id)), new Set(input.people.map(value => value.id)))
+  assert.ok(app.writes.every(value => value.confirmed_by === "system:attendance-auto-confirm"))
 })
 
 test("a changed manual-entry identity, group or join date retains the ordinary missing-ID guard", async () => {

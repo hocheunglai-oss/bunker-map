@@ -16,15 +16,17 @@ function syncFixture(
     missingCount?: number
   } = {},
 ) {
+  const inserts: Array<Record<string, unknown>> = []
   const updates: Array<Record<string, unknown>> = []
   const queriedUserIds: string[][] = []
   const queries: Array<{ userIds: string[]; checkDateFrom: string; checkDateTo: string }> = []
+  const manifestsAtQuery: unknown[] = []
   const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = []
   const supabase = {
     from(table: string) {
       if (table === "attendance_sync_runs") {
         return {
-          insert() { return { select() { return { async single() {
+          insert(values: Record<string, unknown>) { inserts.push(values); return { select() { return { async single() {
             return { data: { id: "run-1" }, error: null }
           } } } } },
           update(values: Record<string, unknown>) {
@@ -56,12 +58,13 @@ function syncFixture(
   } as unknown as SupabaseClient
   const client = {
     async listRecords(query: { userIds: string[]; checkDateFrom: string; checkDateTo: string }) {
+      manifestsAtQuery.push(inserts.at(-1)?.requested_people)
       queriedUserIds.push(query.userIds)
       queries.push(query)
       return { query, records: input.records || [] }
     },
   }
-  return { supabase, client, updates, queriedUserIds, queries, rpcCalls }
+  return { supabase, client, inserts, updates, queriedUserIds, queries, manifestsAtQuery, rpcCalls }
 }
 
 const duplicateArrivalPrimary = {
@@ -146,7 +149,7 @@ test("an arrival outside the queried window cannot corroborate a repeat scan ins
   assert.match(result.errorSummary || "", /2 DingTalk record/)
 })
 
-test("a successful sync records the exact DingTalk identities queried", async () => {
+test("a sync persists the exact DingTalk identities before requesting records", async () => {
   const fixture = syncFixture([
     { id: "person-1", dingtalk_user_id: " ding-one " },
     { id: "person-2", dingtalk_user_id: "" },
@@ -157,6 +160,9 @@ test("a successful sync records the exact DingTalk identities queried", async ()
   })
   assert.equal(result.status, "succeeded")
   assert.deepEqual(fixture.queriedUserIds, [["ding-one"]])
+  assert.deepEqual(fixture.manifestsAtQuery, [{ "person-1": "ding-one" }])
+  assert.equal(fixture.inserts[0].status, "running")
+  assert.equal(fixture.inserts[0].people_requested, 1)
   assert.deepEqual(fixture.updates[0].requested_people, { "person-1": "ding-one" })
   assert.equal(fixture.updates[0].people_requested, 1)
   assert.equal(fixture.rpcCalls[0].name, "reconcile_attendance_dingtalk_punch_window")
@@ -179,7 +185,7 @@ test("a zero-person sync is recorded as failed", async () => {
     now: new Date("2026-11-04T09:59:00.000Z"),
     ...fixture,
   }), /No DingTalk-linked attendance people/)
-  assert.equal(fixture.updates[0].status, "failed")
+  assert.deepEqual(fixture.inserts.map((run) => run.status), ["failed"])
   assert.deepEqual(fixture.queriedUserIds, [])
 })
 
@@ -192,7 +198,7 @@ test("duplicate DingTalk identities fail the sync before requesting records", as
     now: new Date("2026-11-04T09:59:00.000Z"),
     ...fixture,
   }), /share a DingTalk user ID/)
-  assert.equal(fixture.updates[0].status, "failed")
+  assert.deepEqual(fixture.inserts.map((run) => run.status), ["failed"])
   assert.deepEqual(fixture.queriedUserIds, [])
 })
 
