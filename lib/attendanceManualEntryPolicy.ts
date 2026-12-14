@@ -15,8 +15,8 @@ type ManualEntryAttendancePerson = {
 // roster drift cannot silently inherit this policy.
 const MANUAL_ENTRY_START_DATE = "2026-11-02"
 // Owner confirmed both DingTalk identities and enabled links on 2 November.
-// Keep the transition day manual-review protected; later months use the normal
-// DingTalk evidence, reminder and confirmation checks (never an exemption).
+// Keep the transition day in the manual-entry history. Linked statements use
+// the standard synchronization and review checks.
 const MANUAL_ENTRY_END_DATE = "2026-11-02"
 const MANUAL_ENTRY_PEOPLE = Object.freeze([
   Object.freeze({
@@ -51,10 +51,9 @@ export function hasManualEntryOnlyAttendancePolicy(
       (typeof person.dingTalkUserId === "string" && !person.dingTalkUserId.trim()))
 }
 
-// A monthly statement overlapping the manual-entry period must stay pending
-// for genuine manual review. Linking DingTalk later is NOT permission to
-// auto-approve earlier manual months. Preserve exclusion for every month
-// overlapping the closed historical manual period, regardless of linkage.
+// A manual-entry statement stays pending while the approved employee is
+// unlinked. The December review approved automatic confirmation of these
+// employees' November statements once standard DingTalk checks pass.
 export function hasManualEntryOnlyAttendancePolicyForPeriod(
   person: ManualEntryAttendancePerson,
   period: { year: number; month: number },
@@ -64,5 +63,5 @@ export function hasManualEntryOnlyAttendancePolicyForPeriod(
   const monthEnd = formatIsoDate(new Date(Date.UTC(period.year, period.month, 0)))
   const monthStart = formatIsoDate(new Date(Date.UTC(period.year, period.month - 1, 1)))
   return monthEnd >= MANUAL_ENTRY_START_DATE && monthStart <= MANUAL_ENTRY_END_DATE &&
-    matchesManualEntryIdentity(person)
+    matchesManualEntryIdentity(person) && !person.dingTalkUserId?.trim()
 }

@@ -94,18 +94,8 @@ export async function runAttendanceSync(options: AttendanceSyncOptions = {}) {
     throw new Error("Attendance sync window is outside DingTalk's permitted range.")
   }
 
-  const { data: runData, error: runError } = await supabase
-    .from("attendance_sync_runs")
-    .insert({
-      window_from: window.from.toISOString(),
-      window_to: window.to.toISOString(),
-      status: "running",
-    })
-    .select("id")
-    .single()
-  if (runError) throw runError
-  const runId = String((runData as { id: unknown }).id)
-
+  const runWindow = { window_from: window.from.toISOString(), window_to: window.to.toISOString() }
+  let runId: string | undefined
   let peopleRequested = 0
   let requestedPeople: Record<string, string> = {}
   let batchesAttempted = 0
@@ -160,6 +150,15 @@ export async function runAttendanceSync(options: AttendanceSyncOptions = {}) {
     requestedPeople = Object.fromEntries(
       people.map((person) => [person.id, person.dingtalkUserId]),
     )
+    // Keep the identities durable before contacting DingTalk so an interrupted
+    // run only puts the requested roster's confirmations on hold.
+    const { data: runData, error: runError } = await supabase.from("attendance_sync_runs")
+      .insert({ ...runWindow, status: "running", people_requested: peopleRequested, requested_people: requestedPeople })
+      .select("id")
+      .single()
+    if (runError) throw runError
+    runId = String((runData as { id: unknown }).id)
+
     for (const batch of batches(people, DINGTALK_ATTENDANCE_MAX_USERS)) {
       options.signal?.throwIfAborted()
       batchesAttempted += 1
@@ -281,8 +280,8 @@ export async function runAttendanceSync(options: AttendanceSyncOptions = {}) {
     return {
       runId,
       status,
-      windowFrom: window.from.toISOString(),
-      windowTo: window.to.toISOString(),
+      windowFrom: runWindow.window_from,
+      windowTo: runWindow.window_to,
       peopleRequested,
       batchesAttempted,
       recordsFetched,
@@ -290,21 +289,20 @@ export async function runAttendanceSync(options: AttendanceSyncOptions = {}) {
       errorSummary,
     }
   } catch (error) {
-    const message = errorMessage(error).slice(0, 4000)
-    await supabase
-      .from("attendance_sync_runs")
-      .update({
-        completed_at: new Date().toISOString(),
-        status: "failed",
-        people_requested: peopleRequested,
-        requested_people: requestedPeople,
-        batches_attempted: batchesAttempted,
-        records_fetched: recordsFetched,
-        records_inserted: recordsInserted,
-        failure_scope: { unknown: true, affected: failureScope().affected },
-        error_summary: message,
-      })
-      .eq("id", runId)
+    const failure = {
+      completed_at: new Date().toISOString(),
+      status: "failed",
+      people_requested: peopleRequested,
+      requested_people: requestedPeople,
+      batches_attempted: batchesAttempted,
+      records_fetched: recordsFetched,
+      records_inserted: recordsInserted,
+      failure_scope: { unknown: true, affected: failureScope().affected },
+      error_summary: errorMessage(error).slice(0, 4000),
+    }
+    const runs = supabase.from("attendance_sync_runs")
+    if (runId) await runs.update(failure).eq("id", runId)
+    else await runs.insert({ ...runWindow, ...failure })
     throw error
   }
 }

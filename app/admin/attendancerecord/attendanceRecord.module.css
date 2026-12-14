@@ -290,6 +290,7 @@
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   font-weight: 750;
+  white-space: pre-line;
 }
 
 .cellButton {

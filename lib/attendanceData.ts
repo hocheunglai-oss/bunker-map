@@ -3202,9 +3202,8 @@ async function loadAutoConfirmSnapshot(
       const person = eligiblePeople.get(personId)
       if (!person || seen.has(personId)) continue
       seen.add(personId)
-      // Manual-entry onboarding requires genuine review, not a system
-      // approval. Exclude it in every scope before the ordinary missing-ID
-      // guard, without suppressing reminders or blocking other staff.
+      // Unlinked manual-entry statements require manual review. Exclude them
+      // before the ordinary missing-identity guard so colleagues can confirm.
       if (hasManualEntryOnlyAttendancePolicyForPeriod(person, period)) continue
       const existing = byPerson.get(personId)
       const updatedAt = existing ? stringOrNull(existing.updated_at) : null

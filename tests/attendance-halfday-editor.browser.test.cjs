@@ -76,6 +76,18 @@ async function main() {
             async function open(direction) { await cell(direction).click(); await dialog(page).waitFor() }
             async function save() { await button(dialog(page), "Save changes").click(); await dialog(page).waitFor({ state: "hidden" }); await button(page, "REFRESH").waitFor() }
             async function entries() { return page.evaluate(() => window.__halfday.entries.map(({ portion, code, units }) => ({ portion, code, units })).sort((a, b) => a.portion.localeCompare(b.portion))) }
+            if (!baseline) {
+              await page.goto(`${origin}/?permission=edit&lateArrival=1`)
+              await cell("IN").filter({ hasText: "AM LEAVE" }).waitFor()
+              assert.equal((await cell("OUT").innerText()).trim(), "IN 11:35")
+              await capture("am-leave-sign-in")
+              await open("OUT")
+              assert.equal(await page.getByLabel("Sign in time", { exact: true }).inputValue(), "11:35")
+              assert.equal(await page.getByLabel("Sign out time", { exact: true }).inputValue(), "")
+              await page.goto(`${origin}/?permission=view&lateArrival=1`)
+              const viewRow = page.getByRole("row").filter({ hasText: /^02\// })
+              await viewRow.getByRole("cell", { name: "IN 11:35", exact: true }).waitFor()
+            }
             await page.goto(`${origin}/?permission=edit`)
             await open("IN")
             await status(page).selectOption("mode:home-office")
@@ -148,7 +160,7 @@ async function main() {
             await save()
             await button(page, "REFRESH").click()
             await cell("IN").filter({ hasText: "13:00" }).waitFor()
-            assert.equal((await cell("IN").innerText()).replace(/\s+/g, " ").trim(), "10:00 13:00")
+            assert.equal((await cell("IN").innerText()).replace(/\s+/g, " ").trim(), "IN 10:00 OUT 13:00")
             assert.equal((await cell("OUT").innerText()).trim(), "HO")
             assert.deepEqual(await entries(), [{ portion: "pm", code: "HO", units: 0.5 }])
             assert.deepEqual(await page.evaluate(() => window.__halfday.entries[0]), originalPm)
