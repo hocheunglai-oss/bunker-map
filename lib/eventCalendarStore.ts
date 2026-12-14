@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { validateCalendarEmailList } from "@/lib/calendarRecipients"
+import { getPlattsClose, isPlattsClose, isPlattsEvent } from "@/lib/eventCalendarPlatts"
 import { isCalendarHoliday, type EventCalendarOperation } from "@/lib/eventCalendarProtocol"
 
 export type CalendarMutation = {
@@ -176,6 +177,9 @@ function validatedIncomingEvents(value: unknown) {
     if (record.eventType !== undefined && (typeof record.eventType !== "string" || !EVENT_TYPES.has(record.eventType))) {
       throw new EventCalendarValidationError(`Event ${index + 1} has an invalid event type.`)
     }
+    if (Object.hasOwn(record, "plattsClose") && (!isPlattsEvent(record) || !isPlattsClose(record.plattsClose))) {
+      throw new EventCalendarValidationError(`Event ${index + 1} has invalid Platts closing details.`)
+    }
     if (Object.hasOwn(record, "cancelled") && (record.cancelled !== true || isCalendarHoliday(record))) {
       throw new EventCalendarValidationError(`Event ${index + 1} has an invalid cancellation status.`)
     }
@@ -282,6 +286,19 @@ function recordsEqual(left: unknown, right: unknown) {
   return canonicalJson(left) === canonicalJson(right)
 }
 
+function checkPlattsDate(incoming: unknown, events: unknown[], current: unknown) {
+  const candidate = asRecord(incoming)
+  if (!isPlattsEvent(candidate) || candidate.cancelled === true) return
+  const candidateClose = getPlattsClose(candidate)
+  if (events.some((value) => {
+    const saved = asRecord(value)
+    return saved.id !== candidate.id && saved.startDate === candidate.startDate && saved.cancelled !== true &&
+      isPlattsEvent(saved) && (candidateClose || getPlattsClose(saved))
+  })) {
+    conflict(current, `A Platts entry already exists for ${candidate.startDate}. Review that date and try again.`)
+  }
+}
+
 export function applyEventCalendarMutation(
   currentValue: unknown,
   mutation: CalendarMutation,
@@ -336,6 +353,7 @@ export function applyEventCalendarMutation(
     for (const incomingEvent of incomingEvents) {
       const id = recordId(incomingEvent)
       const existing = eventIndex.get(id)
+      checkPlattsDate(incomingEvent, events, current)
 
       if (mutation.operation === "create") {
         if (blockedIds.has(id)) {
@@ -373,6 +391,7 @@ export function applyEventCalendarMutation(
     for (const incomingEvent of incomingEvents) {
       const id = recordId(incomingEvent)
       if (eventIndex.has(id) || blockedIds.has(id)) continue
+      checkPlattsDate(incomingEvent, events, current)
       events.push(incomingEvent)
       eventIndex.set(id, { event: incomingEvent, index: events.length - 1 })
     }

@@ -1,3 +1,5 @@
+import type { PlattsClose } from "@/lib/eventCalendarPlatts"
+
 export type OfficeCalendarEvent = {
   id: string
   startDate: string
@@ -7,6 +9,7 @@ export type OfficeCalendarEvent = {
   uncertainPeople?: string[]
   tags: string[]
   eventType?: "Public Holiday" | "Leave or Travel" | "Meeting" | "Meeting Room" | "Unclassified"
+  plattsClose?: PlattsClose
   cancelled?: true
   sourceRow?: number
 }
