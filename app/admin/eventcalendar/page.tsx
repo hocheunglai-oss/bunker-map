@@ -13,7 +13,8 @@ import { useSimpleAdminAuth } from "@/lib/useSimpleAdminAuth"
 import { canAccessAdminPage, isAdminRole } from "@/lib/adminPages"
 import { addCalendarDays, getHongKongDateKey, isValidCalendarDate, preserveCalendarEndDate } from "@/lib/eventCalendarDates"
 import { calendarIntervalsOverlap, meetingRoomInterval, type MeetingRoomCalendarEvent } from "@/lib/eventCalendarMeeting"
-import { getPlattsClose, isPlattsCloseTime, isPlattsEvent, isPlattsSourceUrl, PLATTS_EVENT_TITLE, PLATTS_HOLIDAY_SCHEDULE } from "@/lib/eventCalendarPlatts"
+import { getPlattsClose, isPlattsEvent, PLATTS_HOLIDAY_SCHEDULE, PUBLISHED_PLATTS_DATES, type PlattsScheduleDate } from "@/lib/eventCalendarPlatts"
+import { planPlattsSchedule, readPlattsScheduleWorkbook } from "@/lib/eventCalendarPlattsImport"
 import {
   defaultEventCalendarPeople as defaultPeople,
   normalizeEventCalendarPeople as normalizePeople,
@@ -59,7 +60,7 @@ type ManagedEvent = OfficeCalendarEvent & {
   eventType?: EventCategory
   uncertainPeople?: string[]
 }
-type PlattsDraft = { dates: string; closeTime: string; sourceUrl: string; error: string }
+type PlattsReview = { dates: readonly PlattsScheduleDate[]; message?: string; error?: string }
 
 const STORAGE_KEY = "bunker-map-office-calendar-events"
 const PEOPLE_STORAGE_KEY = "bunker-map-office-calendar-people"
@@ -494,8 +495,6 @@ export default function EventCalendarPage() {
   const [peopleModalOpen, setPeopleModalOpen] = useState(false)
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
-  const [plattsDraft, setPlattsDraft] = useState<PlattsDraft | null>(null)
-  const [plattsSaveStatus, setPlattsSaveStatus] = useState("")
   const [draftEvent, setDraftEvent] = useState<ManagedEvent>(() => buildBlankEvent(todayKey))
 
   useEffect(() => {
@@ -518,6 +517,8 @@ export default function EventCalendarPage() {
   const [holidayImportStatus, setHolidayImportStatus] = useState("")
   const [holidayImporting, setHolidayImporting] = useState(false)
   const [holidayPreview, setHolidayPreview] = useState<HolidayPreview | null>(null)
+  const [plattsReview, setPlattsReview] = useState<PlattsReview | null>(null)
+  const [plattsReading, setPlattsReading] = useState(false)
   const [recoveryStatus, setRecoveryStatus] = useState("")
   const [recoveringEvents, setRecoveringEvents] = useState(false)
   const [calendarMutationPending, setCalendarMutationPending] = useState(false)
@@ -1002,6 +1003,10 @@ export default function EventCalendarPage() {
     return visibleEvents.filter((event) => eventHasSelectedPeople(event, selectedPeople)).length
   }, [selectedPeople, visibleEvents])
 
+  const plattsPlan = useMemo(() => plattsReview &&
+    planPlattsSchedule(plattsReview.dates, events, [...deletedEventIds, ...deletedRequiredSeedIds]),
+  [plattsReview, events, deletedEventIds, deletedRequiredSeedIds])
+
   function openAddModal() {
     if (!canEdit) return
     eventSubmissionTokenRef.current += 1
@@ -1021,43 +1026,6 @@ export default function EventCalendarPage() {
     setAddMenuOpen(false)
     setToolsMenuOpen(false)
     setRecurrentModalOpen(true)
-  }
-
-  function openPlattsModal() {
-    if (!canEdit || calendarMutationPendingRef.current) return
-    setAddMenuOpen(false)
-    setPlattsSaveStatus("")
-    setPlattsDraft({ dates: "", closeTime: "", sourceUrl: "", error: "" })
-  }
-
-  async function savePlattsDates() {
-    const owner = componentLifetimeRef.current.sequence
-    if (!plattsDraft || !canEdit || !ownsCalendar(owner) || calendarMutationPendingRef.current) return
-    const dates = [...new Set(plattsDraft.dates.trim().split(/[\s,]+/))]
-    const plattsClose = { time: plattsDraft.closeTime, sourceUrl: plattsDraft.sourceUrl.trim() }
-    try {
-      if (dates.some((date) => !isValidCalendarDate(date))) throw new Error("Enter valid dates in YYYY-MM-DD format.")
-      if (!isPlattsCloseTime(plattsClose.time)) throw new Error("Enter the published MOC close time in Hong Kong time.")
-      if (!isPlattsSourceUrl(plattsClose.sourceUrl)) throw new Error("Enter a link to the official S&P holiday schedule or subscriber note.")
-      const versions: Record<string, string> = {}
-      const updates = dates.map((date): ManagedEvent => {
-        const matching = events.filter((event) => event.startDate === date && isPlattsEvent(event))
-        const active = matching.filter((event) => !event.cancelled)
-        if (active.length > 1) throw new Error(`There are multiple Platts entries for ${date}. Review them before saving this date.`)
-        if (!active.length && matching.length) throw new Error(`The Platts entry for ${date} is cancelled. Review it before adding this date again.`)
-        const existing = active[0]
-        if (existing && eventVersions[existing.id]) versions[existing.id] = eventVersions[existing.id]
-        return { ...(existing ?? buildBlankEvent(date)), title: PLATTS_EVENT_TITLE, plattsClose }
-      })
-      await mutateCalendar("upsert", updates, [], {}, versions)
-      if (!ownsCalendar(owner)) return
-      setPlattsDraft(null)
-      setViewMode(dates.every((date) => date < todayKey) ? "past" : "upcoming")
-      setPlattsSaveStatus(dates.length === 1 ? "Platts date saved." : `${dates.length} Platts dates saved.`)
-    } catch (error) {
-      if (!ownsCalendar(owner)) return
-      setPlattsDraft((current) => current && { ...current, error: error instanceof Error ? error.message : "The Platts dates could not be saved." })
-    }
   }
 
   function openLeaveModal() {
@@ -1546,6 +1514,39 @@ export default function EventCalendarPage() {
     }
   }
 
+  async function loadPlattsWorkbook(file: File) {
+    const owner = componentLifetimeRef.current.sequence
+    if (!canEdit || !ownsCalendar(owner) || plattsReading || calendarMutationPendingRef.current) return
+    setPlattsReading(true)
+    setPlattsReview((current) => current && { dates: current.dates })
+    try {
+      const dates = await readPlattsScheduleWorkbook(file)
+      if (ownsCalendar(owner)) setPlattsReview({ dates })
+    } catch (error) {
+      if (ownsCalendar(owner)) setPlattsReview((current) => current && {
+        dates: current.dates, error: error instanceof Error ? error.message : "The S&P workbook could not be read.",
+      })
+    } finally {
+      if (ownsCalendar(owner)) setPlattsReading(false)
+    }
+  }
+
+  async function applyPlattsSchedule() {
+    const owner = componentLifetimeRef.current.sequence
+    if (!canEdit || !ownsCalendar(owner) || !plattsPlan?.additions.length || plattsReading || calendarMutationPendingRef.current) return
+    const { additions } = plattsPlan
+    try {
+      await mutateCalendar("upsert", additions)
+      if (ownsCalendar(owner)) setPlattsReview((current) => current && {
+        dates: current.dates, message: additions.length === 1 ? "Platts date saved." : `${additions.length} Platts dates saved.`,
+      })
+    } catch (error) {
+      if (ownsCalendar(owner)) setPlattsReview((current) => current && {
+        dates: current.dates, error: error instanceof Error ? error.message : "The Platts dates could not be saved.",
+      })
+    }
+  }
+
   async function recoverMissingEvents() {
     const owner = componentLifetimeRef.current.sequence
     if (!ownsCalendar(owner)) return
@@ -1751,11 +1752,8 @@ export default function EventCalendarPage() {
                   <button type="button" onClick={openAddModal} style={{ ...menuItemButtonStyle, marginBottom: "3px" }}>
                     Add New Event
                   </button>
-                  <button type="button" onClick={openRecurrentModal} style={{ ...menuItemButtonStyle, marginBottom: "3px" }}>
+                  <button type="button" onClick={openRecurrentModal} style={menuItemButtonStyle}>
                     Add Recurrent Event
-                  </button>
-                  <button type="button" onClick={openPlattsModal} disabled={calendarMutationPending} style={menuItemButtonStyle}>
-                    Add Platts Dates
                   </button>
                 </div>
               )}
@@ -1855,6 +1853,12 @@ export default function EventCalendarPage() {
                   >
                     Review HK Holidays
                   </button>
+                  <button type="button" disabled={!canEdit || calendarMutationPending} onClick={() => {
+                    setToolsMenuOpen(false)
+                    setPlattsReview({ dates: PUBLISHED_PLATTS_DATES })
+                  }} style={{ ...menuItemButtonStyle, marginTop: "3px" }}>
+                    Review Platts Schedule
+                  </button>
                   <button
                     type="button"
                     onClick={recoverMissingEvents}
@@ -1884,8 +1888,6 @@ export default function EventCalendarPage() {
             </div>
           </div>
         </header>
-
-        {plattsSaveStatus && <p role="status" style={{ margin: "0 0 8px", color: "var(--fc-admin-panel-text)", fontSize: "12px" }}>{plattsSaveStatus}</p>}
 
         <div
           style={{
@@ -2079,8 +2081,8 @@ export default function EventCalendarPage() {
               <tbody>
                 {visibleEvents.map((event) => {
                   const cancelled = event.cancelled === true
-                  const plattsClose = getPlattsClose(event)
-                  const staffWide = Boolean(plattsClose && !event.people.length && !event.uncertainPeople?.length)
+                  const plattsSource = getPlattsClose(event)?.sourceUrl
+                  const staffWide = Boolean(plattsSource && !event.people.length && !event.uncertainPeople?.length)
                   const meetingRoomBooked = isMeetingRoomBooked(event)
                   const rowHighlighted = !cancelled && eventHasSelectedPeople(event, selectedPeople)
                   const isTodayEvent = !cancelled && event.startDate <= todayKey && event.endDate >= todayKey
@@ -2130,7 +2132,7 @@ export default function EventCalendarPage() {
                       >
                         <span
                           className={cancelled ? "inline-block max-w-[max(6rem,calc(100vw_-_14rem))] wrap-anywhere md:max-w-none" : undefined}
-                          style={plattsClose ? { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 10px", maxWidth: "max(7rem, calc(100vw - 13rem))", overflowWrap: "anywhere", paddingBlock: "2px" } : undefined}
+                          style={plattsSource ? { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 10px", maxWidth: "max(7rem, calc(100vw - 13rem))", overflowWrap: "anywhere", paddingBlock: "2px" } : undefined}
                         >
                           {canEdit ? (
                             <button type="button" onClick={() => openEditModal(event)} style={{
@@ -2149,15 +2151,10 @@ export default function EventCalendarPage() {
                               MEETING ROOM BOOKED
                             </span>
                           )}
-                          {plattsClose && (
-                            <>
-                              <span style={{ color: "var(--fc-admin-panel-text)", fontSize: "11px", fontWeight: 800, whiteSpace: "nowrap" }}>
-                                MOC close {plattsClose.time} HKT
-                              </span>
-                              <a href={plattsClose.sourceUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} style={{ color: "var(--fc-admin-link)", fontSize: "11px", textDecoration: "underline", whiteSpace: "nowrap" }}>
-                                S&amp;P source
-                              </a>
-                            </>
+                          {plattsSource && (
+                            <a href={plattsSource} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} style={{ color: "var(--fc-admin-link)", fontSize: "11px", textDecoration: "underline", whiteSpace: "nowrap" }}>
+                              S&amp;P source
+                            </a>
                           )}
                         </span>
                       </td>
@@ -2261,64 +2258,47 @@ export default function EventCalendarPage() {
         </div>
       )}
 
-      {plattsDraft && (
+      {plattsReview && plattsPlan && (
         <div style={modalBackdropStyle}>
-          <form
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="platts-dates-title"
-            style={{ ...overlayModalStyle, width: "min(460px, 100%)", display: "grid", gap: "12px" }}
-            noValidate
-            onSubmit={(event) => { event.preventDefault(); void savePlattsDates() }}
-          >
-            <h2 id="platts-dates-title" style={{ margin: 0 }}>Add Platts Dates</h2>
+          <div role="dialog" aria-modal="true" aria-labelledby="platts-review-title" style={{ ...overlayModalStyle, width: "min(460px, 100%)", display: "grid", gap: "12px" }}>
+            <h2 id="platts-review-title" style={{ margin: 0 }}>Review Platts Schedule</h2>
             <p style={{ margin: 0, fontSize: "13px", color: "var(--fc-admin-muted)" }}>
-              Add dates with the same Singapore Asia Oil MOC close time. A saved date is updated in place.{" "}
-              <a href={PLATTS_HOLIDAY_SCHEDULE} target="_blank" rel="noopener noreferrer" style={{ color: "var(--fc-admin-link)", textDecoration: "underline" }}>S&amp;P holiday schedule</a>
+              Singapore Asia Oil · {[...new Set(plattsReview.dates.map(({ date }) => date.slice(0, 4)))].join(", ")}
             </p>
-            <div style={{ fontSize: "13px", fontWeight: 700 }}>
-              <label htmlFor="platts-dates">Dates</label>
-              <textarea
-                id="platts-dates"
-                value={plattsDraft.dates}
-                onChange={(event) => setPlattsDraft({ ...plattsDraft, dates: event.target.value, error: "" })}
-                placeholder="YYYY-MM-DD, one per line"
-                disabled={calendarMutationPending}
-                required
-                rows={3}
-                style={{ ...inputStyle, fontSize: "16px", height: "auto", marginTop: "4px", resize: "vertical" }}
-              />
-            </div>
-            <div style={{ fontSize: "13px", fontWeight: 700 }}>
-              <label htmlFor="platts-close-time">MOC close (HKT)</label>
+            <div style={{ minWidth: 0, fontSize: "13px" }}>
+              <a href={PLATTS_HOLIDAY_SCHEDULE} target="_blank" rel="noopener noreferrer" style={{ color: "var(--fc-admin-link)", textDecoration: "underline" }}>Open the S&amp;P holiday schedule</a>
+              <label htmlFor="platts-schedule-workbook" style={{ display: "block", fontWeight: 700, marginTop: "8px" }}>Choose an S&amp;P schedule workbook</label>
               <input
-                id="platts-close-time"
-                type="time"
-                value={plattsDraft.closeTime}
-                onChange={(event) => setPlattsDraft({ ...plattsDraft, closeTime: event.target.value, error: "" })}
-                disabled={calendarMutationPending}
-                required
-                style={{ ...inputStyle, fontSize: "16px", marginTop: "4px" }}
+                id="platts-schedule-workbook"
+                type="file"
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                disabled={plattsReading || calendarMutationPending}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0]
+                  if (file) void loadPlattsWorkbook(file)
+                }}
+                style={{ boxSizing: "border-box", maxWidth: "100%", marginTop: "4px" }}
               />
             </div>
-            <div style={{ fontSize: "13px", fontWeight: 700 }}>
-              <label htmlFor="platts-source">Official S&amp;P source link</label>
-              <input
-                id="platts-source"
-                type="url"
-                value={plattsDraft.sourceUrl}
-                onChange={(event) => setPlattsDraft({ ...plattsDraft, sourceUrl: event.target.value, error: "" })}
-                disabled={calendarMutationPending}
-                required
-                style={{ ...inputStyle, fontSize: "16px", marginTop: "4px" }}
-              />
+            <p role="status" style={{ margin: 0, fontSize: "13px" }}>
+              {plattsReading ? "Reading the S&P schedule…" : plattsReview.message ??
+                `${plattsPlan.existingCount} on the calendar · ${plattsPlan.additions.length} to add`}
+            </p>
+            {plattsPlan.additions.length > 0 && (
+              <ul style={{ margin: 0, paddingLeft: "20px", fontSize: "13px" }}>
+                {plattsPlan.additions.map((event) => <li key={event.id}>{formatEventRange(event)} {event.startDate.slice(0, 4)}</li>)}
+              </ul>
+            )}
+            {plattsReview.error && <p role="alert" style={{ margin: 0, fontSize: "13px", color: "var(--fc-admin-danger-border)" }}>{plattsReview.error}</p>}
+            <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: "9px" }}>
+              <button type="button" onClick={() => setPlattsReview(null)} disabled={plattsReading || calendarMutationPending} style={buttonStyle}>Close</button>
+              {plattsPlan.additions.length > 0 && (
+                <button type="button" onClick={() => void applyPlattsSchedule()} disabled={plattsReading || calendarMutationPending || !canEdit} style={primaryActionButtonStyle}>
+                  {calendarMutationPending ? "Saving" : "Apply Dates"}
+                </button>
+              )}
             </div>
-            {plattsDraft.error && <p role="alert" style={{ margin: 0, fontSize: "13px", color: "var(--fc-admin-danger-border)" }}>{plattsDraft.error}</p>}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "9px" }}>
-              <button type="button" onClick={() => setPlattsDraft(null)} disabled={calendarMutationPending} style={buttonStyle}>Cancel</button>
-              <button type="submit" disabled={calendarMutationPending} style={primaryActionButtonStyle}>{calendarMutationPending ? "Saving" : "Save Dates"}</button>
-            </div>
-          </form>
+          </div>
         </div>
       )}
 

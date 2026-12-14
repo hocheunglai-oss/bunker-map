@@ -2,6 +2,7 @@
 const assert=require("node:assert/strict"),http=require("node:http")
 const {mkdtempSync,mkdirSync,readFileSync,writeFileSync}=require("node:fs"),{join,resolve,basename,isAbsolute}=require("node:path"),{tmpdir}=require("node:os")
 const {build}=require("esbuild"),postcss=require("postcss"),tailwind=require("@tailwindcss/postcss")
+const xlsx=require("xlsx")
 const {chromium,webkit}=require(process.env.PLAYWRIGHT_MODULE||"playwright")
 const root=resolve(__dirname,".."),output=process.env.EVENT_CALENDAR_RESPONSE_SCREENSHOTS||mkdtempSync(join(tmpdir(),"fcuno-calendar-response-"))
 assert.ok(isAbsolute(output));mkdirSync(output,{recursive:true})
@@ -82,42 +83,55 @@ const permission=new URL(location.href).searchParams.get("permission")||"edit";w
       }else{
         await load()
         const marketRow=page.getByRole("row").filter({hasText:title})
-        const close=marketRow.getByText("MOC close 12:30 HKT",{exact:true})
         const link=marketRow.getByRole("link",{name:"S&P source"})
-        await close.waitFor()
+        await link.waitFor()
+        assert.equal(await marketRow.getByText(/MOC close/i).count(),0)
         assert.equal(await marketRow.locator("td").count(),2,"unassigned market timing spans the staff columns")
         assert.equal(await link.getAttribute("href"),source)
-        for(const locator of [marketRow.getByText(title,{exact:true}),close,link]){
+        for(const locator of [marketRow.getByText(title,{exact:true}),link]){
           assert.equal(await locator.evaluate(element=>{
             const bounds=element.getBoundingClientRect()
             return element.contains(document.elementFromPoint(bounds.right-2,bounds.top+bounds.height/2))
-          }),true,"the name, closing time and source must be readable without horizontal scrolling")
+          }),true,"the name and source must be readable without horizontal scrolling")
         }
         await page.screenshot({path:join(output,`${prefix}-platts-${permission}.png`),fullPage:true})
         if(permission==="edit"){
           await button("Add Event").click()
-          await button("Add Platts Dates").click()
-          await checkDialog("Add Platts Dates","Save Dates")
-          await page.screenshot({path:join(output,`${prefix}-platts-editor.png`),fullPage:true})
-          await page.getByLabel("Dates",{exact:true}).fill("2027-02-30")
-          await button("Save Dates").click()
-          const error=page.getByRole("alert").getByText("Enter valid dates in YYYY-MM-DD format.")
-          await error.waitFor()
-          assert.equal(await error.evaluate(element=>getComputedStyle(element).color),"rgb(215, 0, 21)")
+          assert.equal(await button("Add Platts Dates").count(),0)
+          await button("Event calendar settings").click()
+          await button("Review Platts Schedule").click()
+          const review=page.getByRole("dialog",{name:"Review Platts Schedule"})
+          await review.getByText("Singapore Asia Oil · 2026, 2027",{exact:true}).waitFor()
           assert.equal(writes,0)
-          await page.getByLabel("Dates",{exact:true}).fill(`${existing.startDate}\n${nextDate(6)}, ${nextDate(6)}`)
-          await page.getByLabel("MOC close (HKT)",{exact:true}).fill("12:45")
-          await page.getByLabel("Official S&P source link",{exact:true}).fill(source)
-          await button("Save Dates").click()
-          await page.getByRole("status").getByText("2 Platts dates saved.").waitFor()
+          const publisherDay=(day)=>`${day.slice(8)}-${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(day.slice(5,7))-1]}-${day.slice(0,4)}`
+          const notes="Asia-Pacific/Arab Gulf oil assessments and Market on Close process will be basis 12:30 pm Singapore time."
+          const workbook=xlsx.utils.book_new()
+          xlsx.utils.book_append_sheet(workbook,xlsx.utils.aoa_to_sheet([
+            ["Year","Date","Commodity","Comments (Services)"],
+            ...[existing.startDate,nextDate(6)].map(day=>[Number(day.slice(0,4)),publisherDay(day),"Oil",notes]),
+          ]),"Schedule")
+          await review.getByLabel("Choose an S&P schedule workbook").setInputFiles({
+            name:"synthetic-platts-schedule.xlsx",mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            buffer:xlsx.write(workbook,{bookType:"xlsx",type:"buffer"}),
+          })
+          await review.getByText("1 on the calendar · 1 to add",{exact:true}).waitFor()
+          assert.equal(await review.getByLabel("Choose an S&P schedule workbook").evaluate(input=>input.files?.[0]?.name),"synthetic-platts-schedule.xlsx")
+          await checkDialog("Review Platts Schedule","Apply Dates")
+          await page.screenshot({path:join(output,`${prefix}-platts-review.png`),fullPage:true})
+          await button("Apply Dates").click()
+          await review.getByText("Platts date saved.",{exact:true}).waitFor()
           assert.equal(writes,1)
           assert.deepEqual(sideEffects,[])
           const saved=row.payload.events.filter(event=>event.title===title)
           assert.deepEqual(saved.map(event=>event.startDate),[existing.startDate,nextDate(6)])
           assert.equal(saved[0].id,existing.id)
-          assert.equal(saved.every(event=>event.plattsClose.time==="12:45"),true)
+          assert.equal(saved.every(event=>event.plattsClose.time==="12:30"),true)
           await load()
-          assert.equal(await page.getByText("MOC close 12:45 HKT",{exact:true}).count(),2)
+          assert.equal(await page.getByText(title,{exact:true}).count(),2)
+          assert.equal(await page.getByText(/MOC close/i).count(),0)
+        } else {
+          await button("Event calendar settings").click()
+          assert.equal(await button("Review Platts Schedule").isDisabled(),true)
         }
       }
     }
