@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { buildShortenedEnquiry, findEnquiryDates } from "../lib/enquiryShortener"
 import { parseEnquiryWorksheetGuess } from "../lib/enquiryWorksheetParser"
-import { parseSpcEnquiryText } from "../lib/spcEnquiryText"
+import { extractExplicitSpcFuelFields, parseSpcEnquiryText } from "../lib/spcEnquiryText"
 
 const tradingLines = "PORT: SINGAPORE\nETA: 12 JUL\nVLSFO 100MT"
 
@@ -12,6 +12,32 @@ function worksheetOutput(raw: string) {
     autoDetectVlsfoRemarks: false, includePort: true, port: guess.port,
   })
 }
+
+test("an attached HSFO viscosity is not a quantity or a second grade", () => {
+  const header = "VESSEL: ALPHA\nPORT: SINGAPORE\nETA: 12 JUL\n"
+  for (const spec of ["HSFO380cst", "HSFO380 CST", "HSFO 380cSt"]) {
+    const raw = header + "Supply quantity\uff1a" + spec + " 650mt\uff1b\nLSMGO(<0.1%) 45mt."
+    assert.equal(worksheetOutput(raw), "alpha / singapore 12 jul / HSFO 650mts / lsmgo 45mts")
+    const parsed = parseSpcEnquiryText(raw)
+    assert.deepEqual([parsed.hsfo, parsed.vlsfo, parsed.lsmgo], ["650mts", "", "45mts"])
+    assert.deepEqual(extractExplicitSpcFuelFields(spec + " 650mt\nLSMGO 45mt"), { hsfo: "650mts", lsmgo: "45mts" })
+    assert.equal(parseSpcEnquiryText(header + spec + "\nLSMGO 45MT").hsfo, "")
+    assert.equal(worksheetOutput(header + spec + "\nLSMGO 45MT"), "alpha / singapore 12 jul / lsmgo 45mts")
+  }
+  assert.equal(parseSpcEnquiryText(header + "HSFO380CST\n600-750 MTS").hsfo, "600-750mts")
+  for (const amount of ["-650MT", "650 CBM", "650 KG", "650 KL"]) {
+    assert.equal(parseSpcEnquiryText(header + "HSFO380cst " + amount).hsfo, "", amount)
+  }
+  assert.equal(parseSpcEnquiryText(header + "HSFO 380 MT").hsfo, "380mts")
+  assert.equal(parseSpcEnquiryText(header + "VLSFO380CST 300 MT").hsfo, "")
+})
+
+test("a wrapped ETA range wins over a forwarded message timestamp", () => {
+  const raw = "Sent: Monday, 30 November 2026 07:30\nVESSEL: ALPHA\nPORT: SINGAPORE\nETA\n\n13 \u2013 17 NOV 2026 AGW\nETB/C\nBUNKERING CALL\nVLSFO 450 MT"
+  assert.equal(worksheetOutput(raw), "alpha / singapore 13 - 17 nov / vlsfo 450mts")
+  assert.equal(parseSpcEnquiryText(raw).eta, "13 - 17 nov")
+  assert.equal(worksheetOutput(raw.replace("13 \u2013 17 NOV 2026 AGW", "31 NOV 2026")), "alpha / singapore / vlsfo 450mts")
+})
 
 test("explicit vessel names retain letters that happen to contain fuel/unit abbreviations", () => {
   for (const vessel of ["CALIFORNIA", "CALIFORNIA380", "SAMTONG", "ADMA", "ALPHA", "ALPHA ONE"]) {

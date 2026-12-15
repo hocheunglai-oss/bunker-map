@@ -17,6 +17,8 @@ const hashSources = () => Object.fromEntries(sourceNames.map(name => [name, crea
 const sources = hashSources()
 const fields = "PORT: SINGAPORE\nETA: 12 JUL\nVLSFO 100MT"
 const cases = [
+  { id: "report-compact-hsfo", raw: "VESSEL: ALPHA\nPORT: SINGAPORE\nETA: 12 JUL\nSupply quantity: HSFO380cst 650mt\nLSMGO 45mt", vessel: "ALPHA", imo: "", output: "alpha / singapore 12 jul / HSFO 650mts / lsmgo 45mts" },
+  { id: "report-wrapped-eta", raw: "Sent: 30 November 2026\nVESSEL: ALPHA\nPORT: SINGAPORE\nETA\n13 - 17 NOV 2026 AGW\nVLSFO 450 MT", vessel: "ALPHA", imo: "", output: "alpha / singapore 13 - 17 nov / vlsfo 450mts" },
   { id: "report-explicit-inner-anchorage", raw: "SAMPLE DAWN\nSINGAPORE inner anchorage\n300 mt VLSFO\n30 mt LSMGO\n25th Nov", vessel: "SAMPLE DAWN", imo: "", output: "sample dawn / singapore 25 nov / vlsfo 300mts / lsmgo 30mts" },
   { id: "report-trailing-year", raw: "Sample 09/12/26\nBusan\n9/12/26\n120mt VLSFO", vessel: "SAMPLE 09", imo: "", output: "sample 09 / busan 9 dec / vlsfo 120mts" },
   { id: "report-repeated-mt", raw: "VESSEL: SAMPLE HORIZON\nBUNKER PORT: SINGAPORE\nETA: 16TH DEC-31ST DEC\nLSFO: 950MT-1000MT\nLSMGO:20MT", vessel: "SAMPLE HORIZON", imo: "", output: "sample horizon / singapore 16 - 31 dec / vlsfo 950-1,000mts / lsmgo 20mts" },
@@ -45,7 +47,7 @@ const cases = [
     })),
   ),
 ]
-assert.equal(cases.length, 51)
+assert.equal(cases.length, 53)
 assert.equal(new Set(cases.map(item => item.id)).size, cases.length)
 
 async function main() {

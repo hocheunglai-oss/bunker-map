@@ -128,6 +128,16 @@ export function normalizeEnquiryQuantityNumber(value: string) {
   return normalized
 }
 
+// Extraction needs an actual MT amount. Validators also need to see the grade
+// when an order has a missing quantity, a negative amount or a different unit.
+export function normalizeHsfoViscosity(value: string, mode: "extract" | "validate" = "extract") {
+  return value.replace(/\bHSFO[ \t]*380[ \t]*cst\b/gi, (spec, index: number) => {
+    const after = value.slice(index + spec.length).trimStart()
+    const mass = /^(?:[:=]\s*)?\d[\d,.]*(?:\s*(?:-|~|to|\/)\s*\d[\d,.]*)?\s*(?:mts?|metric\s+tonnes?)\b/i
+    return mode === "validate" || mass.test(after) ? "HSFO" : "HSFO380cst"
+  })
+}
+
 export function normalizeRepeatedMassRanges(value: string) {
   const repeated = /\b(\d+(?:[,.]\d+)*)[ \t]*(?:MTS?|metric[ \t]+tonnes?)\b[ \t]*(-|~|to|\/)[ \t]*(\d+(?:[,.]\d+)*)[ \t]*(?:MTS?|metric[ \t]+tonnes?)\b/gi
   return value.split("\n").map(line => line.replace(repeated, (match, first: string, separator: string, last: string) => {
@@ -203,7 +213,8 @@ function formatCurrentMonthDateRange(firstDay: string, secondDay: string) {
 }
 
 function isContactOrAddressLine(value: string) {
-  return /^(?:add|address|voice|voice\/fax|fax|mobile|phone|tel|e-?mail)\b/i.test(value) ||
+  return /^sent\s*:/i.test(value) ||
+    /^(?:add|address|voice|voice\/fax|fax|mobile|phone|tel|e-?mail)\b/i.test(value) ||
     /[\w.-]+@[\w.-]+/.test(value) ||
     /\+\d{1,3}[-\d\s]{5,}/.test(value) ||
     /\b\d+(?:st|nd|rd|th)\s+(?:flr|floor)\b/i.test(value) ||
@@ -447,9 +458,12 @@ function extractDeliveryDate(text: string) {
     .filter(Boolean)
 
   const candidateLines = lines.filter((line) => !isContactOrAddressLine(line))
-  const labelledLines = candidateLines.filter((line) =>
-    /^\s*(?:delivery|window|dates?)\b/i.test(line) || OPERATIONAL_SCHEDULE_LINE_PATTERN.test(line),
-  )
+  const labelledLines = candidateLines.flatMap((line, index) => {
+    const label = line.match(OPERATIONAL_SCHEDULE_LINE_PATTERN)
+    if (!label) return /^(?:delivery|window|dates?)\b/i.test(line) ? [line] : []
+    const next = candidateLines[index + 1]
+    return !label[2] && next && !OPERATIONAL_SCHEDULE_LINE_PATTERN.test(next) && findEnquiryDates(next).length ? [line, next] : [line]
+  })
   const dates = findEnquiryDates(labelledLines.join(" ") || candidateLines.join("\n"))
 
   return dates[0] || ""
@@ -1048,6 +1062,7 @@ function excludeMetadataGradeValues(lines: string[]) {
 }
 
 export function excludeEnquiryProductMetadata(text: string) {
+  text = normalizeHsfoViscosity(text)
   const lines = normalizeInput(text).split("\n").map(cleanSpaces).filter(Boolean)
   const filtered = excludeMetadataGradeValues(lines)
   return filtered.some((line) => line === PRODUCT_METADATA_BOUNDARY) ? filtered.join("\n") : text

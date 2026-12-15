@@ -5,6 +5,7 @@ import {
   findEnquiryDates,
   formatVlsfoMaxRemark,
   normalizeEnquiryQuantityNumber,
+  normalizeHsfoViscosity,
   normalizeRepeatedMassRanges,
   replaceHsfoWithRmk,
   type VlsfoMaxRemark,
@@ -254,7 +255,7 @@ function extractQuantity(value: string) {
 
 export function extractExplicitSpcFuelFields(rawValue: string): ExplicitSpcFuelFields {
   const fields: ExplicitSpcFuelFields = {}
-  const lines = cleanSpcEnquiryText(rawValue).split("\n")
+  const lines = normalizeHsfoViscosity(cleanSpcEnquiryText(rawValue)).split("\n")
 
   for (const line of lines) {
     const match = line.match(
