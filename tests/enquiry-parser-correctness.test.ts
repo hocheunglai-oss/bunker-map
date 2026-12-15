@@ -15,7 +15,7 @@ function worksheetOutput(raw: string) {
 
 test("an attached HSFO viscosity is not a quantity or a second grade", () => {
   const header = "VESSEL: ALPHA\nPORT: SINGAPORE\nETA: 12 JUL\n"
-  for (const spec of ["HSFO380cst", "HSFO380 CST", "HSFO 380cSt"]) {
+  for (const spec of ["HSFO380cst", "HSFO380 CST", "HSFO 380cSt", "HSFO 380 cst"]) {
     const raw = header + "Supply quantity\uff1a" + spec + " 650mt\uff1b\nLSMGO(<0.1%) 45mt."
     assert.equal(worksheetOutput(raw), "alpha / singapore 12 jul / HSFO 650mts / lsmgo 45mts")
     const parsed = parseSpcEnquiryText(raw)
@@ -23,9 +23,12 @@ test("an attached HSFO viscosity is not a quantity or a second grade", () => {
     assert.deepEqual(extractExplicitSpcFuelFields(spec + " 650mt\nLSMGO 45mt"), { hsfo: "650mts", lsmgo: "45mts" })
     assert.equal(parseSpcEnquiryText(header + spec + "\nLSMGO 45MT").hsfo, "")
     assert.equal(worksheetOutput(header + spec + "\nLSMGO 45MT"), "alpha / singapore 12 jul / lsmgo 45mts")
+    assert.equal(worksheetOutput(header + "650 MT " + spec), "alpha / singapore 12 jul / HSFO 650mts")
+    assert.equal(parseSpcEnquiryText(header + "650 MT " + spec).hsfo, "650mts")
   }
+  assert.equal(parseSpcEnquiryText(header + "HSFO 380 cst\nQTY: 650 MT").hsfo, "650mts")
   assert.equal(parseSpcEnquiryText(header + "HSFO380CST\n600-750 MTS").hsfo, "600-750mts")
-  for (const amount of ["-650MT", "650 CBM", "650 KG", "650 KL"]) {
+  for (const amount of ["-650MT", "650 CBM", "650 KG", "650 KL", "650 MT/HR"]) {
     assert.equal(parseSpcEnquiryText(header + "HSFO380cst " + amount).hsfo, "", amount)
   }
   assert.equal(parseSpcEnquiryText(header + "HSFO 380 MT").hsfo, "380mts")

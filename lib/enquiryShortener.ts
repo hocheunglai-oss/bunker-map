@@ -128,13 +128,16 @@ export function normalizeEnquiryQuantityNumber(value: string) {
   return normalized
 }
 
-// Extraction needs an actual MT amount. Validators also need to see the grade
-// when an order has a missing quantity, a negative amount or a different unit.
+// Keep separated grades readable by the existing quantity and block parsers.
+// Expand a joined grade only with MT evidence, or for explicit unit validation.
 export function normalizeHsfoViscosity(value: string, mode: "extract" | "validate" = "extract") {
   return value.replace(/\bHSFO[ \t]*380[ \t]*cst\b/gi, (spec, index: number) => {
+    if (mode === "validate") return "HSFO"
     const after = value.slice(index + spec.length).trimStart()
-    const mass = /^(?:[:=]\s*)?\d[\d,.]*(?:\s*(?:-|~|to|\/)\s*\d[\d,.]*)?\s*(?:mts?|metric\s+tonnes?)\b/i
-    return mode === "validate" || mass.test(after) ? "HSFO" : "HSFO380cst"
+    const before = value.slice(Math.max(0, index - 64), index)
+    const massBefore = /\d\s*(?:mts?|metric\s+tonnes?)\s*$/i.test(before)
+    const massAfter = /^(?:[:=]\s*)?\d[\d,.]*(?:\s*(?:-|~|to|\/)\s*\d[\d,.]*)?\s*(?:mts?|metric\s+tonnes?)\b(?!\s*(?:\/|per\b)\s*(?:h|hrs?|hours?|mins?|minutes?)\b)/i.test(after)
+    return /^HSFO\s/i.test(spec) || massBefore || massAfter ? "HSFO" : "HSFO380cst"
   })
 }
 
