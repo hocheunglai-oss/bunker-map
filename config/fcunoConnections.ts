@@ -89,6 +89,7 @@ export const fcunoConnectionPolicy = Object.freeze({
   },
   ecosystem: {
     productionOrigin: "https://eco.fcuno.com",
+    feedbackDeliveryPath: "/api/admin/feedback/delivery",
     knowledgeExtractionPath: "/api/ecosystem/knowledge-extract",
     backupMonitor: {
       repository: "hocheunglai-oss/ecosystem-public",
