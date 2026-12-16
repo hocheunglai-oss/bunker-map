@@ -34,10 +34,25 @@ function asText(value: string) {
 
 async function sendResolution(job: Job, send: Dependencies["send"]): Promise<Outcome> {
   try {
+    const greeting = "Hello,"
+    const status = "Thank you for your feedback. We’ve marked the following submission as resolved."
+    const next = (link: string) => "You can review your original submission in " + link +
+      " under Feedback for Ecosystem → My Feedback."
+    const signOff = "Kind regards,\nThe ECO team"
+    const url = policy.ecosystem.productionOrigin + "/"
     const result = await send({
       to: [job.recipient],
       subject: "ECO FEEDBACK RESOLVED",
-      html: "<p><strong>" + asText(job.title) + "</strong></p><p>" + asText(job.resolution) + "</p>",
+      text: [greeting, status, job.title, "Resolution\n" + job.resolution, next("ECO"), url, signOff].join("\n\n"),
+      html: [
+        '<div style="max-width:560px;font:15px/1.5 Arial,sans-serif;overflow-wrap:anywhere">',
+        "<p>" + greeting + "</p><p>" + status + "</p>",
+        '<p style="font-size:18px"><strong>' + asText(job.title) + "</strong></p>",
+        '<p style="border-left:3px solid #308273;padding-left:14px"><strong>Resolution</strong><br>' +
+          asText(job.resolution) + "</p>",
+        "<p>" + next('<a href="' + url + '">ECO</a>') + "</p>",
+        "<p>" + asText(signOff) + "</p></div>",
+      ].join(""),
     })
     const accepted = result.accepted.some(item =>
       (typeof item === "string" ? item : item.address).toLowerCase() === job.recipient.toLowerCase())

@@ -60,6 +60,7 @@ export async function sendNoticeEmail(input: {
   bcc?: string[]
   subject: string
   html: string
+  text?: string
 }) {
   const config = getEmailNoticeConfigStatus()
   const password = process.env.EXCHANGE_SMTP_PASSWORD
@@ -91,6 +92,7 @@ export async function sendNoticeEmail(input: {
     ...(input.bcc?.length ? { bcc: input.bcc } : {}),
     subject: input.subject,
     html: input.html,
+    ...(input.text ? { text: input.text } : {}),
   })
 
   return {
