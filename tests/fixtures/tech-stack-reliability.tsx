@@ -19,7 +19,10 @@ const response = (commit = "a".repeat(40)) => ({
     tables: ["attendance_annual_confirmations", "attendance_monthly_confirmations", "email_templates", "office_calendar_store"], checkedAt: "2026-10-27T04:00:00.000Z",
   },
   verification: { responseTimeOnly: true, externalServices: "Synthetic only", environmentValues: "Presence only; not validated." },
-  schedules: [{ path: "/api/backups/bunker-map-drive", schedule: "2 19 * * *" }],
+  schedules: [
+    { path: "/api/backups/bunker-map-drive", schedule: "2 19 * * *" },
+    { path: "/api/cron/eco-feedback-notices", schedule: "* * * * *" },
+  ],
   secrets: [{ name: "SYNTHETIC_KEY", configured: true, status: "PRESENT — NOT VALIDATED", storage: "SYNTHETIC", value: "MASKED" }],
 })
 const harness = {

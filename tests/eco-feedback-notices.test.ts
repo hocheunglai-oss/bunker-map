@@ -1,0 +1,78 @@
+import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
+import assert from "node:assert/strict"
+import test from "node:test"
+import { fcunoConnectionPolicy as policy } from "../config/fcunoConnections"
+import { deliverEcoFeedback } from "../lib/ecoFeedbackNotices"
+
+const path = "/api/cron/eco-feedback-notices"
+const target = policy.ecosystem.productionOrigin + policy.ecosystem.feedbackDeliveryPath
+const job = { id: randomUUID(), claim: randomUUID(), title: "A & B", resolution: "Fixed\n<img src=x>", recipient: "trader@example.com" }
+const secret = randomUUID()
+const request = (suffix = "", password: string = secret) => new Request("https://example.test" + path + suffix, { headers: { Authorization: "Bearer " + password } })
+function fixture(value: unknown = job) {
+  const calls: unknown[] = []
+  const messages: unknown[] = []
+  const deps: Parameters<typeof deliverEcoFeedback>[1] = {
+    env: { NODE_ENV: "test", CRON_SECRET: secret, VERCEL_ENV: "production", VERCEL_PROJECT_ID: policy.vercel.projectId, VERCEL_ORG_ID: policy.vercel.teamId },
+    config: () => ({ from: "FC Uno <info@cosulich.com.hk>", host: "example.test", port: 587, user: "sender", missing: [] }),
+    token: async audience => { assert.equal(audience, target); return "scoped" },
+    async fetch(url, init) {
+      assert.equal(url, target)
+      assert.equal(init?.redirect, "error")
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer scoped")
+      const body = JSON.parse(String(init?.body))
+      calls.push(body)
+      return Response.json(body.action === "claim" ? { job: value } : {})
+    },
+    async send(message) { messages.push(message); return { accepted: [job.recipient], rejected: [] } },
+  }
+  return { calls, messages, deps }
+}
+
+test("only the production cron may collect notices and the request cannot specify recipients", async () => {
+  const cron = JSON.parse(readFileSync("vercel.json", "utf8")).crons.filter((item: {path:string}) => item.path === path)
+  assert.deepEqual(cron, [{ path, schedule: "* * * * *" }])
+  const { deps, calls, messages } = fixture()
+  assert.equal((await deliverEcoFeedback(request("", "wrong"), deps)).status, 401)
+  assert.equal((await deliverEcoFeedback(request("?to=user"), deps)).status, 400)
+  for (const [key, value] of [["VERCEL_ENV", "preview"], ["VERCEL_PROJECT_ID","other"], ["VERCEL_ORG_ID","other"]]) {
+    assert.equal((await deliverEcoFeedback(request(), { ...deps, env: { ...deps.env, [key]: value } })).status, 403)
+  }
+  const wrong = { ...deps.config(), from: "other@example.com" }
+  assert.equal((await deliverEcoFeedback(request(), { ...deps, config: () => wrong })).status, 503)
+  assert.deepEqual([calls, messages], [[], []])
+})
+
+test("no mail for an empty queue, invalid jobs or multiple recipients", async () => {
+  for (const item of [null, {}, { ...job, recipient: "a@example.com,b@example.com" }, { ...job, recipient: "a@example.com\r\nbcc:other@example.com" }]) {
+    const { deps, messages } = fixture(item)
+    assert.equal((await deliverEcoFeedback(request(), deps)).status, item === null ? 204 : 502)
+    assert.equal(messages.length, 0)
+  }
+})
+
+test("only the submitter receives the escaped title and resolution, never the claim or raw feedback", async () => {
+  const { deps, calls, messages } = fixture()
+  const result = await deliverEcoFeedback(request(), deps)
+  assert.equal(result.status, 200)
+  assert.equal(await result.text(), "")
+  assert.deepEqual(messages, [{ to: [job.recipient], subject: "ECO FEEDBACK RESOLVED",
+    html: "<p><strong>A &amp; B</strong></p><p>Fixed<br>&lt;img src=x&gt;</p>" }])
+  assert.deepEqual(calls, [{ action: "claim" }, { action: "finish", id: job.id, claim: job.claim, outcome: "accepted" }])
+})
+
+test("retry only definite temporary failures and never resend on an uncertain submission or lost receipt", async () => {
+  for (const [error, expected] of [[{ responseCode: 451 }, "retry"], [{ responseCode: 550 }, "failed"],
+    [{ command: "CONN" }, "retry"], [{ command: "DATA", code: "ETIMEDOUT" }, "unconfirmed"]] as const) {
+    const { deps, calls } = fixture()
+    deps.send = async () => { throw error }
+    assert.equal((await deliverEcoFeedback(request(), deps)).status, 502)
+    assert.deepEqual(calls[1], { action: "finish", id: job.id, claim: job.claim, outcome: expected })
+  }
+  const { deps, messages } = fixture()
+  let calls = 0
+  deps.fetch = async () => { if (++calls === 1) return Response.json({ job }); throw Error("lost receipt") }
+  assert.equal((await deliverEcoFeedback(request(), deps)).status, 503)
+  assert.equal(messages.length, 1)
+})
