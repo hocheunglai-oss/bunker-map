@@ -57,8 +57,23 @@ test("only the submitter receives the escaped title and resolution, never the cl
   const result = await deliverEcoFeedback(request(), deps)
   assert.equal(result.status, 200)
   assert.equal(await result.text(), "")
-  assert.deepEqual(messages, [{ to: [job.recipient], subject: "ECO FEEDBACK RESOLVED",
-    html: "<p><strong>A &amp; B</strong></p><p>Fixed<br>&lt;img src=x&gt;</p>" }])
+  assert.equal(messages.length, 1)
+  const mail = messages[0] as Parameters<typeof deps.send>[0]
+  assert.deepEqual(mail.to, [job.recipient])
+  assert.equal(mail.subject, "ECO FEEDBACK RESOLVED")
+  assert.match(mail.html, /A &amp; B/)
+  assert.match(mail.html, /Fixed<br>&lt;img src=x&gt;/)
+  assert.doesNotMatch(mail.html, /<img/)
+  assert.match(mail.html, /href="https:\/\/eco\.fcuno\.com\/"/)
+  assert.match(mail.text ?? "", /A & B[\s\S]*Fixed\n<img src=x>/)
+  for (const body of [mail.html, mail.text ?? ""]) {
+    assert.match(body, /Thank you/)
+    assert.match(body, /resolved/i)
+    assert.match(body, /Resolution/)
+    assert.match(body, /My Feedback/)
+    assert.match(body, /The ECO team/)
+    for (const internal of [job.id, job.claim, job.recipient]) assert.ok(!body.includes(internal))
+  }
   assert.deepEqual(calls, [{ action: "claim" }, { action: "finish", id: job.id, claim: job.claim, outcome: "accepted" }])
 })
 
