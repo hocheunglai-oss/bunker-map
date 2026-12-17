@@ -5,7 +5,10 @@ import type { getEmailNoticeConfigStatus, sendNoticeEmail } from "@/lib/emailNot
 
 const target = policy.ecosystem.productionOrigin + policy.ecosystem.feedbackDeliveryPath
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
-type Job = { id: string; claim: string; title: string; resolution: string; recipient: string }
+type Job = { id: string; claim: string; recipient: string } & (
+  | { kind?: "feedback"; title: string; resolution: string }
+  | { kind: "profile"; member: string; field: string; before: string; after: string }
+)
 type Outcome = "accepted" | "retry" | "failed" | "unconfirmed"
 type Dependencies = {
   env: NodeJS.ProcessEnv
@@ -22,8 +25,13 @@ function isJob(value: unknown): value is Job {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const job = value as Job
   return typeof job.id === "string" && uuid.test(job.id) && typeof job.claim === "string" && uuid.test(job.claim) &&
-    typeof job.title === "string" && Boolean(job.title.trim()) && job.title.length <= 160 &&
-    typeof job.resolution === "string" && Boolean(job.resolution.trim()) && job.resolution.length <= 2000 &&
+    (job.kind === "profile"
+      ? ["Name", "Office", "Email", "WhatsApp phone", "SPC WhatsApp group"].includes(job.field) &&
+        [job.member, job.before, job.after].every(item => typeof item === "string" && item.length <= 256 && !/[\r\n]/.test(item)) &&
+        Boolean(job.member.trim() && job.after.trim()) && job.before !== job.after
+      : (job.kind === undefined || job.kind === "feedback") &&
+        typeof job.title === "string" && Boolean(job.title.trim()) && job.title.length <= 160 &&
+        typeof job.resolution === "string" && Boolean(job.resolution.trim()) && job.resolution.length <= 2000) &&
     typeof job.recipient === "string" && job.recipient.length <= 254 &&
     /^[a-z0-9.!#$%&'*+/=?^_~-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(job.recipient)
 }
@@ -32,15 +40,28 @@ function asText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(/\r\n?|\n/g, "<br>")
 }
 
-async function sendResolution(job: Job, send: Dependencies["send"]): Promise<Outcome> {
-  try {
+function notice(job: Job) {
+    const url = policy.ecosystem.productionOrigin + "/"
+    if (job.kind === "profile") {
+      const link = url + "#/settings/requests/" + job.id
+      const from = job.before || "—"
+      return {
+        to: [job.recipient],
+        subject: "ECO PERSONAL DETAILS CHANGE REQUEST",
+        text: [job.member, job.field, "From: " + from, "To: " + job.after, "", "Review in ECO", link].join("\n"),
+        html: '<div style="max-width:560px;font:15px/1.5 Arial,sans-serif;overflow-wrap:anywhere">' +
+          "<p><strong>" + asText(job.member) + "</strong> requested a change to " + asText(job.field) + ".</p>" +
+          '<table cellpadding="6" style="font:inherit;text-align:left"><tr><th scope="row">From</th><td>' +
+          asText(from) + '</td></tr><tr><th scope="row">To</th><td><strong>' + asText(job.after) +
+          '</strong></td></tr></table><p><a href="' + link + '">Review in ECO</a></p></div>',
+      }
+    }
     const greeting = "Hello,"
     const status = "Thank you for your feedback. We’ve marked the following submission as resolved."
     const next = (link: string) => "You can review your original submission in " + link +
       " under Feedback for Ecosystem → My Feedback."
     const signOff = "Kind regards,\nThe ECO team"
-    const url = policy.ecosystem.productionOrigin + "/"
-    const result = await send({
+    return {
       to: [job.recipient],
       subject: "ECO FEEDBACK RESOLVED",
       text: [greeting, status, job.title, "Resolution\n" + job.resolution, next("ECO"), url, signOff].join("\n\n"),
@@ -53,7 +74,12 @@ async function sendResolution(job: Job, send: Dependencies["send"]): Promise<Out
         "<p>" + next('<a href="' + url + '">ECO</a>') + "</p>",
         "<p>" + asText(signOff) + "</p></div>",
       ].join(""),
-    })
+    }
+}
+
+async function sendNotice(job: Job, send: Dependencies["send"]): Promise<Outcome> {
+  try {
+    const result = await send(notice(job))
     const accepted = result.accepted.some(item =>
       (typeof item === "string" ? item : item.address).toLowerCase() === job.recipient.toLowerCase())
     return accepted && !result.rejected.length ? "accepted" : "unconfirmed"
@@ -83,7 +109,7 @@ export async function deliverEcoFeedback(request: Request, deps: Dependencies) {
     const token = await deps.token(target)
     const post = (body: Record<string, string>) => deps.fetch(target, {
       method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2" },
       body: JSON.stringify(body),
     })
     const response = await post({ action: "claim" })
@@ -91,7 +117,7 @@ export async function deliverEcoFeedback(request: Request, deps: Dependencies) {
     const { job } = await response.json()
     if (job === null) return reply(204)
     if (!isJob(job)) return reply(502)
-    const outcome = await sendResolution(job, deps.send)
+    const outcome = await sendNotice(job, deps.send)
     const receipt = await post({ action: "finish", id: job.id, claim: job.claim, outcome })
     return reply(receipt.status === 200 && outcome === "accepted" ? 200 : 502)
   } catch {

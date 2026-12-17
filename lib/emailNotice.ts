@@ -54,6 +54,12 @@ export function getEmailNoticeConfigStatus() {
   }
 }
 
+// Same TLS, sender and authentication as actual alert delivery. No message is sent.
+export async function verifyNoticeTransport() {
+  const transport = createNoticeTransport(true)
+  try { await transport.verify() } finally { transport.close() }
+}
+
 export async function sendNoticeEmail(input: {
   to: string[]
   cc?: string[]
@@ -63,14 +69,29 @@ export async function sendNoticeEmail(input: {
   text?: string
 }) {
   const config = getEmailNoticeConfigStatus()
-  const password = process.env.EXCHANGE_SMTP_PASSWORD
   const hasRecipients = Boolean(input.to.length || input.cc?.length || input.bcc?.length)
 
   if (!hasRecipients) throw new Error("At least one email recipient is required.")
+  const result = await createNoticeTransport().sendMail({
+    from: config.from,
+    ...(input.to.length ? { to: input.to } : {}),
+    ...(input.cc?.length ? { cc: input.cc } : {}),
+    ...(input.bcc?.length ? { bcc: input.bcc } : {}),
+    subject: input.subject,
+    html: input.html,
+    ...(input.text ? { text: input.text } : {}),
+  })
+  return { id: result.messageId, accepted: result.accepted, rejected: result.rejected }
+}
+
+function createNoticeTransport(probe = false) {
+  const config = getEmailNoticeConfigStatus()
+  const password = process.env.EXCHANGE_SMTP_PASSWORD
   if (!config.user) throw new Error("EXCHANGE_SMTP_USER is not configured.")
   if (!password) throw new Error("EXCHANGE_SMTP_PASSWORD is not configured.")
 
   const transportOptions: SMTPTransport.Options = {
+    ...(probe ? { connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 6000 } : {}),
     host: config.host,
     port: config.port,
     secure: config.port === 465,
@@ -84,20 +105,5 @@ export async function sendNoticeEmail(input: {
     },
   }
 
-  const transporter = nodemailer.createTransport(transportOptions)
-  const result = await transporter.sendMail({
-    from: config.from,
-    ...(input.to.length ? { to: input.to } : {}),
-    ...(input.cc?.length ? { cc: input.cc } : {}),
-    ...(input.bcc?.length ? { bcc: input.bcc } : {}),
-    subject: input.subject,
-    html: input.html,
-    ...(input.text ? { text: input.text } : {}),
-  })
-
-  return {
-    id: result.messageId,
-    accepted: result.accepted,
-    rejected: result.rejected,
-  }
+  return nodemailer.createTransport(transportOptions)
 }
