@@ -91,3 +91,42 @@ test("retry only definite temporary failures and never resend on an uncertain su
   assert.equal((await deliverEcoFeedback(request(), deps)).status, 503)
   assert.equal(messages.length, 1)
 })
+
+test("profile notices show both values and a pinned review link, without the worker claim", async () => {
+  const profile = { id: job.id, claim: job.claim, recipient: job.recipient, kind: "profile", field: "Name",
+    member: "Example & Co", before: "Old <name>", after: "New & better" }
+  const { deps, messages } = fixture(profile)
+  assert.equal((await deliverEcoFeedback(request(), deps)).status, 200)
+  const message = messages[0] as Parameters<typeof deps.send>[0]
+  assert.match(message.html, /Old &lt;name&gt;/)
+  assert.match(message.html, /New &amp; better/)
+  for (const part of [message.text!, message.html]) {
+    assert.ok(part.includes(policy.ecosystem.productionOrigin + "/#/settings/requests/" + job.id))
+    assert.ok(!part.includes(job.claim))
+    assert.doesNotMatch(part, /feedback resolved/i)
+  }
+  const invalid = fixture({ ...profile, field: "Admin" })
+  assert.equal((await deliverEcoFeedback(request(), invalid.deps)).status, 502)
+  assert.equal(invalid.messages.length, 0)
+})
+
+test("independent monitor validates signed-out access and distinguishes transport readiness from delivery", async () => {
+  const { reportEcoMonitor } = await import("../lib/ecoMonitorReport")
+  for (const status of ["accepted", "ready", "unavailable"]) {
+    await reportEcoMonitor(Response.json({ verified: true, sent: status === "accepted" }), {
+      token: async audience => { assert.equal(audience, target); return "scoped" },
+      verify: async () => { if (status === "unavailable") throw Error("mail") },
+      fetch: async (url, init) => {
+        assert.equal(init?.redirect, "error")
+        if (url === target) {
+          assert.deepEqual(JSON.parse(String(init.body)), { action: "monitor", home: true, session: false, status })
+          assert.equal(new Headers(init.headers).get("authorization"), "Bearer scoped")
+          return Response.json({})
+        }
+        assert.equal(init.headers, undefined)
+        if (String(url).endsWith("/session")) return Response.json({ user: null }, { status: 401 })
+        return new Response('<div id="root">', { headers: { "Content-Type": "text/html" } })
+      },
+    })
+  }
+})
