@@ -27,7 +27,7 @@ export function supplierAuditRow(id, operation = "UPDATE") {
 
 // Only the authenticated session and DB/Next transports are synthetic. The
 // actual audit model, page definitions and both HTTP route bodies execute.
-export function createAuditConsumers({ rows, permission = "edit", signedIn = true, role = "ADMIN", viewerId = supplierAuditActor.userId, providerCap = 1000, legacyOracle = false, identityAvailable = true, ports = /** @type {ReadonlyArray<{id:number,name:string}>} */ ([]), keyring = JSON.stringify({ activeKid: "synthetic", keys: [{ kid: "synthetic", keyBase64url: Buffer.alloc(32, 7).toString("base64url") }] }), users = /** @type {ReadonlyArray<{username:string,displayName:string}>} */ ([]) }) {
+export function createAuditConsumers({ rows, permission = "edit", signedIn = true, role = "ADMIN", viewerId = supplierAuditActor.userId, providerCap = 1000, legacyOracle = false, identityAvailable = true, ports = /** @type {ReadonlyArray<{id:string | number,name:string}>} */ ([]), keyring = JSON.stringify({ activeKid: "synthetic", keys: [{ kid: "synthetic", keyBase64url: Buffer.alloc(32, 7).toString("base64url") }] }), users = /** @type {ReadonlyArray<{username:string,displayName:string}>} */ ([]) }) {
   let reads = 0, undoCalls = 0
   const session = { ...supplierAuditActor, userId: viewerId, adminUserId: viewerId, role, authenticated: true, permissions: { "audit-log": permission, "spc-audit-log": permission } }
   const authorize = async (_page, access) => {

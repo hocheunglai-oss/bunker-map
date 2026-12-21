@@ -101,6 +101,35 @@ test("full source preserves empty-after/null-before coalescing and parser source
   assert.equal(result.records[0].pageId,"hongkong-price-history")
 })
 
+test("both Audit Logs load with UUID ports and classify prices beyond the first provider batch", async () => {
+  const ports = Array.from({ length: 76 }, (_, index) => ({
+    id: id(index + 1), name: index === 75 ? "Hong Kong" : "Kaohsiung",
+  }))
+  const rows = [
+    row(1),
+    row(2, { table_name: "price_history", after_row: { port_id: id(76) }, request_context: {} }),
+    row(3, { table_name: "price_history", after_row: { port_id: id(1) }, request_context: {} }),
+    supplierAuditRow(id(4)),
+  ]
+  const app = createAuditConsumers({ rows, ports, providerCap: 17 })
+  const ids = async (scope: string, query: string) => (await allPages(app, scope, query)).records.map(record => record.id)
+  assert.deepEqual(await ids("www", "?limit=150"), [id(1), id(2), id(3)])
+  assert.deepEqual(await ids("www", "?limit=1"), [id(1), id(2), id(3)])
+  assert.deepEqual(await ids("www", "?page=hongkong-price-history"), [id(2)])
+  assert.deepEqual(await ids("www", "?page=taiwan-price-history"), [id(3)])
+  assert.deepEqual(await ids("spc", "?limit=150"), [id(4)])
+})
+
+test("port maps reject invalid, duplicate or mixed IDs and preserve numeric ordering", async () => {
+  for (const ids of [["7"], ["not-a-uuid"], [id(1), id(1)], [1, id(2)], [-1], [Number.MAX_SAFE_INTEGER + 1]]) {
+    const ports = ids.map(value => ({ id: value, name: "Hong Kong" }))
+    const app = createAuditConsumers({ rows: [row(1)], ports })
+    assert.equal((await app.request("www")).status, 503)
+  }
+  const ports = [9, 10].map(value => ({ id: value, name: "Hong Kong" }))
+  assert.equal((await createAuditConsumers({ rows: [row(1)], ports, providerCap: 1 }).request("www")).status, 200)
+})
+
 test("actual GET browsing includes every public attendance table and both Outlook template sources", async () => {
   const tables=["attendance_people","attendance_team_assignments","attendance_leave_entries","attendance_manual_overrides","attendance_work_mode_policies","attendance_work_mode_overrides","attendance_entitlements","attendance_monthly_adjustments","attendance_monthly_confirmations","attendance_reminder_dispatches"]
   const rows=tables.map((table_name,index)=>row(index+1,{table_name,before_row:null,after_row:{name:"SYNTHETIC",id:1},request_context:{}}))
