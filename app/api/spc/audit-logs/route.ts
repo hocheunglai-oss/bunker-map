@@ -209,6 +209,9 @@ export async function GET(request: Request) {
         .map(user => [user.username.trim().toLowerCase(), user.displayName])),
       contextFingerprint: users => [...users].sort(([a], [b]) => a.localeCompare(b)),
       normalize: normalizeSpcAuditActors,
+      // Normalization preserves IDs but may replace any historical name.
+      canNarrowActor: (actor, users) => actor.startsWith("spc:")
+        && !Array.from(users.values()).some(name => name.trim().toLowerCase() === actor),
       visible: record => record.pageId.startsWith("spc-") && (viewerIsAdmin || record.pageId !== "spc-mfa-test"),
     })
     const logs = result.records.map((record) =>

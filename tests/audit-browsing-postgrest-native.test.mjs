@@ -322,6 +322,23 @@ async function verifyCompactProjection(cluster, runtime, runtimeEnvironment, ser
   const compactGiant=sdkFor(server,[])
   try {assert.equal((await readAuditBrowsingBatch(compactGiant.client,null,1,{compact:true})).records[0].id,id(60000))}
   finally{compactGiant.finish()}
+  // A selected login may be stored as an ID or as a name. Prove that
+  // case, trimming, literal punctuation, counts and keysets compose in SQL.
+  await cluster.owner.query(`insert into public.audit_logs(id,occurred_at,actor_id,actor_name,actor_source,table_schema,table_name,operation,record_pk,changed_fields,request_context)
+    values
+    ('${id(60001)}','2026-10-01','  KO+1@example.invalid ','Alpha','app','public','admin_users','UPDATE','{}','{}','{}'),
+    ('${id(60002)}','2026-10-02','other','Ko+1@example.invalid','app','public','admin_users','UPDATE','{}','{}','{}'),
+    ('${id(60003)}','2026-10-03','ko+1@exampleXinvalid','Other','app','public','admin_users','UPDATE','{}','{}','{}');`)
+  const filtered = sdkFor(server, [])
+  try {
+    const options = { compact: true, actor: "ko+1@example.invalid" }
+    const first = await readAuditBrowsingBatch(filtered.client, null, 1, options)
+    assert.deepEqual(first.records.map(r => r.id), [id(60002)])
+    assert.equal(first.exhausted, false)
+    const second = await readAuditBrowsingBatch(filtered.client, { id: first.records[0].id, occurredAt: first.records[0].occurredAt }, 1, options)
+    assert.deepEqual(second.records.map(r => r.id), [id(60001)])
+    assert.equal(second.exhausted, true)
+  } finally { filtered.finish() }
   evidence.compactProjection={cacheReloadObserved,acl:acl.rows,shapeCases:shapeProof.count,sqlAndJsonNullPreserved:true,typedIndexEquivalent:true,compactProviderCaps,browserRoles:browserRoleResults,ordinaryRpcUnavailable:true,
     rawFirst250Bytes:rawBytes.bytes,rawBulkRejected:true,indexBatchBytes:scaleBatches.map(item=>item.bytes),combinedConsumedBytes:scaleCaptures.reduce((sum,item)=>sum+item.bytes,0),elapsedMs:scaleElapsedMs,
     fourBatchState:scaleResult.state,fullModeRawLargeFieldsPreserved:true,fullModeRawBodyHtmlBytes:1000000,fullModeRawBodyTextBytes:100000,oversizedSingleFullRowRejectedWithoutProgress:true,compactOversizedTemplateStillReadable:true}

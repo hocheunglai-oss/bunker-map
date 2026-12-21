@@ -196,8 +196,57 @@ const guardedEntry = entry.replace('import Admin from "./app/admin/auditlog/page
             await page.getByLabel("User", { exact: true }).selectOption("verified")
             await first.waitFor()
             await page.getByRole("button", { name: "Load older", exact: true }).click()
-            await page.getByRole("button", { name: "Continue searching", exact: true }).waitFor()
+            await page.getByText("VERIFIED DETAIL third / VERIFIED USER", { exact: true }).waitFor()
             assert.equal(await page.getByLabel("User", { exact: true }).inputValue(), "verified")
+            await page.getByRole("button", { name: "Previous", exact: true }).click()
+            await first.waitFor()
+            assert.equal(await page.getByRole("button", { name: "Previous", exact: true }).isDisabled(), true)
+
+            // A sparse user's first match may require several empty scans.
+            await page.goto(route); await first.waitFor()
+            const userFilter = page.getByLabel("User", { exact: true })
+            const pendingList = () => page.waitForFunction(() => window.__auditHarness.pending.some(item => item.kind === "list"))
+            const releaseEmpty = next => page.evaluate(next => {
+              const h = window.__auditHarness, body = h.pending.find(item => item.kind === "list").body
+              body.logs = []
+              Object.assign(body.pageInfo, { state: "scan-pending", returnedMatches: 0, hasMoreMatches: null, nextCursor: next })
+              h.release("list", body)
+            }, next)
+            await page.evaluate(() => { window.__auditHarness.listMode = "hold" })
+            await userFilter.selectOption("verified")
+            await pendingList(); await releaseEmpty("cursor1"); await pendingList()
+            await page.getByText("Searching history...", { exact: true }).waitFor()
+            assert.equal(await page.getByText(/No (changes|SPC audit records)/).count(), 0)
+            await screenshot("searching")
+            await page.evaluate(() => { const h = window.__auditHarness; h.listMode = "normal"; h.release("list") })
+            await page.getByText("VERIFIED DETAIL third / VERIFIED USER", { exact: true }).waitFor()
+            const reads = await page.evaluate(() => window.__auditHarness.requests.map(r => new URLSearchParams(r.query))
+              .filter(q => q.get("actor") === "verified").map(q => q.get("cursor")))
+            assert.deepEqual(reads, [null, "cursor1", "cursor2"])
+            assert.equal(await page.getByRole("button", { name: "Previous", exact: true }).isDisabled(), true)
+            await screenshot("search-result")
+
+            // A repeated token must not spin; a changed filter cancels the chain.
+            await page.evaluate(() => { window.__auditHarness.listMode = "hold" })
+            await refresh.click(); await pendingList(); await releaseEmpty("cursor1"); await pendingList()
+            await releaseEmpty("cursor1")
+            await page.getByText(/next audit page could not be verified/).waitFor()
+            await page.getByRole("button", { name: "Retry", exact: true }).click()
+            await pendingList(); await releaseEmpty("cursor1"); await pendingList()
+            await page.evaluate(() => { window.__auditHarness.listMode = "normal" })
+            await userFilter.selectOption("all")
+            await first.waitFor()
+            await releaseEmpty("stale-cursor"); await settle()
+            assert.equal(await page.evaluate(() => window.__auditHarness.requests.some(r => r.query.includes("stale-cursor"))), false)
+            await page.evaluate(() => { window.__auditHarness.listMode = "hold" })
+            await userFilter.selectOption("verified")
+            await pendingList(); await releaseEmpty("cursor1"); await pendingList()
+            await page.evaluate(() => {
+              const h = window.__auditHarness, body = h.pending.find(item => item.kind === "list").body
+              Object.assign(body.pageInfo, { state: "exhausted", hasMoreMatches: false, nextCursor: null })
+              h.release("list", body)
+            })
+            await page.getByText(/No (changes|SPC audit records) match these filters/).waitFor()
             await page.goto(route); await first.waitFor()
 
             // Retryable/malformed list failures keep the last verified page.

@@ -70,6 +70,7 @@ export async function browseAuditLogs<Context>(options: {
   loadContext: (client: SupabaseClient) => Promise<Context>
   contextFingerprint: (context: Context) => unknown
   normalize?: (records: PresentedAuditLogRecord[], context: Context) => PresentedAuditLogRecord[]
+  canNarrowActor?: (actor: string, context: Context) => boolean
   visible?: (record: PresentedAuditLogRecord) => boolean
 }) {
   // Caller MUST have completed its ordinary authorization before entering.
@@ -89,12 +90,17 @@ export async function browseAuditLogs<Context>(options: {
       pages: options.pages, ports: [...portNames], context: options.contextFingerprint(context) })
     if (resumed && resumed.mappingDigest !== mappingDigest) throw new AuditBrowsingError(400)
     const generation = resumed || startAuditBrowseGeneration(mappingDigest)
+    // If presentation can introduce the searched name, keep all candidates.
+    const narrow = !options.normalize || options.canNarrowActor?.(filters.actor, context)
     const result = await transport.wait(scanAuditBrowsePage({
       generation, pageSize: filters.pageSize,
       // Full mode is deliberately one private raw row per request, not the
       // old bulk read. A single oversized row fails without advancing/skipping.
       batchSize: full ? 1 : 250, maxBatches: full ? 1 : 4,
-      read: (after, limit) => readAuditBrowsingBatch(client, after, limit, { compact: !full }),
+      read: (after, limit) => readAuditBrowsingBatch(client, after, limit, {
+        compact: !full,
+        actor: !full && narrow ? filters.actor : undefined,
+      }),
       present: async records => {
         const presented = await presentAuditLogs(records, options.pages, { portNames, client, includeDetails: full })
         return options.normalize ? options.normalize(presented, context) : presented

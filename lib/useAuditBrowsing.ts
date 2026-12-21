@@ -164,12 +164,23 @@ export function useAuditBrowsing({ endpoint, owner, enabled, page, actor, operat
     if (page !== "all") params.set("page", page)
     if (actor !== "all") params.set("actor", actor)
     if (filterOperation !== "all") params.set("operation", filterOperation)
-    if (target.cursor) params.set("cursor", target.cursor)
     const current = () => liveScope.current === scope && generation.current === sequence && !controller.signal.aborted
     try {
-      const data = parseAuditBrowsingPage(await readJson(`${endpoint}?${params}`, controller))
-      if (target.cursor !== null && data.pageInfo.nextCursor === target.cursor) throw new Error("The next audit page could not be verified. Please refresh.")
-      if (!current()) return
+      // A scan boundary is not a visible page. Keep the original navigation
+      // target so Previous and Retry never land on an intermediate empty scan.
+      let cursor = target.cursor
+      const visited = new Set<string>()
+      let data: AuditPage
+      do {
+        if (cursor) {
+          params.set("cursor", cursor)
+          visited.add(cursor)
+        }
+        data = parseAuditBrowsingPage(await readJson(`${endpoint}?${params}`, controller))
+        if (!current()) return
+        cursor = data.pageInfo.nextCursor
+        if (cursor && visited.has(cursor)) throw new Error("The next audit page could not be verified. Please refresh.")
+      } while (actor !== "all" && !data.logs.length && data.pageInfo.state === "scan-pending")
       setStored((previous) => ({
         ...previous, ...data, scope, ...target, loading: false, detailLoadingId: null, message: "", detailFailed: false, listFailed: false,
         selectedId: data.logs.some((log) => log.id === previous.selectedId) ? previous.selectedId : data.logs[0]?.id ?? null,

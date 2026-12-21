@@ -128,11 +128,11 @@ export default function SpcAuditLogPage() {
                 <small>{formatDate(log.occurredAt)}</small>
               </button>
             ))}
-            {loading && logs.length === 0 ? <p className="spc-empty">Loading SPC audit records...</p> : null}
+            {loading && logs.length === 0 ? <p className="spc-empty">{actor !== "all" ? "Searching history..." : "Loading SPC audit records..."}</p> : null}
             {!loading && logs.length === 0 && pageInfo?.state === "exhausted" ? <p className="spc-empty">No SPC audit records match these filters.</p> : null}
           </div>
           <div aria-live="polite" style={{ display: "grid", gap: "10px", padding: "12px", overflowWrap: "anywhere" }}>
-            <small>{logs.length} on this page. Live history; Refresh checks for new changes.</small>
+            <small>{!loading ? `${logs.length} on this page. ` : null}Live history; Refresh checks for new changes.</small>
             {pageInfo?.state === "scan-pending" ? <p style={{ margin: 0 }}>More history needs to be checked. Continue searching for matching changes.</p> : null}
             {pageInfo?.state === "exhausted" && logs.length > 0 ? <small>End of matching history.</small> : null}
             <small>User options are from the current results, not a complete staff directory.</small>

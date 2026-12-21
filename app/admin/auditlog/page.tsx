@@ -290,7 +290,7 @@ export default function AuditLogPage() {
                 Changes
               </strong>
               <span style={{ color: "var(--fc-admin-muted)", fontSize: "12px", fontWeight: 800 }}>
-                {loading ? "Loading..." : `${logs.length} on this page`}
+                {loading ? actor !== "all" ? "Searching history..." : "Loading..." : `${logs.length} on this page`}
               </span>
             </div>
 
