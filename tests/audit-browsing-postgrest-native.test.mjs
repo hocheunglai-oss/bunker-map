@@ -37,7 +37,7 @@ create table public.audit_logs (
   record_pk jsonb, changed_fields text[], before_row jsonb, after_row jsonb,
   request_context jsonb, undo_of_log_id uuid, undone_at timestamptz, undone_by_log_id uuid
 );
-create table public.ports (id integer primary key, name text not null);
+create table public.ports (id uuid primary key, name text not null);
 create table public.admin_users (id uuid primary key, username text not null, display_name text);
 create table public.spc_users (id uuid primary key, username text not null, display_name text);
 -- Only the owned snapshot test uses this RLS gate. A real PostgREST SELECT
@@ -75,7 +75,7 @@ insert into public.audit_logs (id,occurred_at,actor_id,actor_name,actor_source,t
 ('${id(9001)}','2026-10-18T01:00:00Z','synthetic@example.invalid','Excluded Schema','app','private','office_calendar_store','UPDATE','{}','{}','{}','{}'),
 ('${id(9002)}','2026-10-18T01:00:01Z','synthetic@example.invalid','Excluded App Table','app','app','not_an_allowed_table','UPDATE','{}','{}','{}','{}'),
 ('${id(9003)}','2026-10-21T01:00:00Z','synthetic@example.invalid','Excluded Source','unknown','public','office_calendar_store','UPDATE','{}','{}','{}','{}');
-insert into public.ports select n,'SYNTHETIC PORT '||n from generate_series(1,39) n;
+insert into public.ports select ('dddddddd-dddd-4ddd-8ddd-'||lpad(n::text,12,'0'))::uuid,'SYNTHETIC PORT '||n from generate_series(1,39) n;
 insert into public.spc_users select ('bbbbbbbb-bbbb-4bbb-8bbb-'||lpad(n::text,12,'0'))::uuid,'spc-'||n||'@example.invalid','SPC USER '||n from generate_series(1,31) n;
 insert into public.admin_users select ('cccccccc-cccc-4ccc-8ccc-'||lpad(n::text,12,'0'))::uuid,'admin-'||n||'@example.invalid','ADMIN USER '||n from generate_series(1,35) n;
 create index audit_order_fixture on public.audit_logs (occurred_at desc,id desc);
@@ -389,7 +389,7 @@ test("owned PostgREST16.4 and PostgreSQL17.6 execute audit grammar/count/keyset/
       const mapsReader = sdkFor(server, captures)
       try {
         const [ports, admin, spc] = await Promise.all([loadAuditBrowsingPortNames(mapsReader.client), loadAuditBrowsingUserNames(mapsReader.client, "admin_users"), loadAuditBrowsingUserNames(mapsReader.client, "spc_users")])
-        assert.equal(ports.size, 39); assert.equal(ports.get("39"), "SYNTHETIC PORT 39")
+        assert.equal(ports.size, 39); assert.equal(ports.get("dddddddd-dddd-4ddd-8ddd-000000000039"), "SYNTHETIC PORT 39")
         assert.equal(admin.length, 35); assert.equal(admin.at(-1).displayName, "ADMIN USER 35")
         assert.equal(spc.length, 31); assert.equal(spc.at(-1).displayName, "SPC USER 31")
       } finally { mapsReader.finish() }
