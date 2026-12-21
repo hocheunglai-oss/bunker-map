@@ -70,13 +70,52 @@ test("lower provider caps and repeated zero-match scan-pending remain resumable 
   assert.equal(result.states.at(-1),"exhausted")
 })
 
+test("an older confirmed self-service password change is visible in both list and detail without credential data", async () => {
+  const username = "quiet@example.invalid"
+  const change = row(1201, {
+    table_name: "admin_users", actor_id: username, actor_name: "QA", record_pk: { id: id(70) },
+    changed_fields: ["credential_revision", "identity_revision", "password_reset_required", "revoked_before"],
+    request_context: { action: "password-reset", pageId: "admin-password-reset", outcome: "success" },
+    before_row: { username, display_name: "QA", password_reset_required: true, credential_revision: 2 },
+    after_row: { username, display_name: "QA", password_reset_required: false, credential_revision: 3 },
+  })
+  const app = createAuditConsumers({ rows: [...Array.from({ length: 1200 }, (_, i) => row(i + 1)), change] })
+  const list = await app.request("www", "?actor=QUIET%40example.invalid")
+  assert.equal(list.status, 200)
+  assert.deepEqual(list.body.logs.map((log: { id: string }) => log.id), [change.id])
+  assert.equal(list.body.pageInfo.state, "exhausted")
+  const detail = await app.request("www", "?id=" + change.id)
+  assert.equal(detail.status, 200)
+  assert.equal(list.body.logs[0].summary, "QA changed their password.")
+  assert.equal(detail.body.log.summary, list.body.logs[0].summary)
+  assert.deepEqual(detail.body.log.details, ["QA changed their password."])
+  assert.doesNotMatch(JSON.stringify([detail.body.log, list.body.logs]), /credential_revision|password_hash|password_reset_required/)
+
+  for (const patch of [
+    { actor_id: "other@example.invalid" }, { actor_source: "header" }, { operation: "INSERT" },
+    { request_context: { action: "user-update", pageId: "user-management" } },
+    { request_context: { ...change.request_context, outcome: "denied" } },
+    { after_row: { ...change.after_row, password_reset_required: true } },
+  ]) {
+    const result = await createAuditConsumers({ rows: [{ ...change, ...patch }] }).request("www", "?id=" + change.id)
+    assert.equal(result.status, 200)
+    assert.doesNotMatch(result.body.log.summary, /changed their password/i)
+  }
+})
+
 test("scope, Unicode actor equality and mapped SPC names use final JavaScript predicates", async () => {
-  for(const actor of ["\u00a0Mixed É\u00a0","e\u0301","İ","Σ","ß"]) {
+  for(const actor of ["\u00a0Mixed É\u00a0","e\u0301","İ","Σ","ß","name,(test)*","\u00a0KO+1@example.invalid\u00a0"]) {
     const result=await allPages(createAuditConsumers({rows:[row(1,{actor_id:"OTHER",actor_name:actor})]}),"www",`?actor=${encodeURIComponent(actor.trim().toLowerCase())}`)
     assert.equal(result.records.length,1)
   }
   const mapped=createAuditConsumers({rows:[row(1,{actor_id:"spc:READER@example.invalid",request_context:{pageId:"spc-suppliers"}})],users:[{username:"reader@example.invalid",displayName:"Mapped Reader"}]})
   assert.equal((await allPages(mapped,"spc","?actor=Mapped%20Reader")).records.length,1)
+  const renamed = createAuditConsumers({
+    rows: [row(1, { actor_id: "spc:old", actor_name: "Former name", request_context: { pageId: "spc-suppliers" } })],
+    users: [{ username: "old", displayName: "spc:new" }],
+  })
+  assert.equal((await allPages(renamed, "spc", "?actor=spc:new")).records.length, 1)
+  assert.equal((await allPages(createAuditConsumers({ rows: [row(1)] }), "www", "?actor=reader")).records.length, 0)
   const hidden=createAuditConsumers({rows:[row(1,{actor_id:"reader@example.invalid",request_context:{pageId:"spc-suppliers"}})]})
   assert.equal((await allPages(hidden,"www","?limit=1")).records.length,0)
   assert.equal((await allPages(hidden,"spc","?limit=1")).records.length,1)

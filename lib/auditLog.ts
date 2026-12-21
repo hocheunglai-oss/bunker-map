@@ -1611,6 +1611,17 @@ function getSupplierStoreSummary(record: AuditLogRecord) {
   }
 }
 
+function isCompletedSelfPasswordReset(record: AuditLogRecord) {
+  const { action, pageId, outcome } = record.requestContext
+  const username = record.afterRow?.username
+  return record.tableSchema === "public" && record.tableName === "admin_users"
+    && record.operation === "UPDATE" && !record.undoOfLogId && record.actorSource === "app"
+    && action === "password-reset" && pageId === "admin-password-reset" && outcome === "success"
+    && typeof username === "string" && username.trim() !== "" && record.actorId === username
+    && record.beforeRow?.username === username
+    && record.beforeRow.password_reset_required === true && record.afterRow?.password_reset_required === false
+}
+
 function buildSummary(
   record: AuditLogRecord,
   displayOperation: AuditOperation,
@@ -1824,6 +1835,7 @@ export async function presentAuditLogs(
       insertionCorrelation,
     )
     const investigation = getAuditInvestigationFields(record)
+    const passwordChange = isCompletedSelfPasswordReset(record) ? `${recordLabel} changed their password.` : null
 
     return {
       ...record,
@@ -1831,13 +1843,13 @@ export async function presentAuditLogs(
       pageId: page.id,
       pageLabel: page.label,
       recordLabel,
-      summary: buildSummary(
+      summary: passwordChange ?? buildSummary(
         record,
         displayOperation,
         recordLabel,
         insertionCorrelation,
       ),
-      details: options.includeDetails === false ? [] : buildDetails(
+      details: options.includeDetails === false ? [] : passwordChange ? [passwordChange] : buildDetails(
         record,
         displayOperation,
         recordLabel,

@@ -90,6 +90,14 @@ Audit list reads are authorized on every request. Page, displayed operation and
 user filters are evaluated using the existing shared presentation rules, not an
 exact database actor-id or an incomplete table-to-page approximation.
 
+Selecting a user automatically follows empty scan batches until it finds
+matching history or verifies exhaustion. Previous skips those empty batches.
+The server narrows ordinary logins by both stored ID and name before loading
+the rows, retaining the full scan when names can be remapped or the filter
+cannot be safely represented. Final matching and authorization are unchanged.
+Successful FCUNO self-service password resets are labelled using the recorded
+action, actor, account and reset state, not a credential revision alone.
+
 Each request scans a bounded number of raw rows in descending database timestamp
 and UUID order. `Load older` continues when another matching change is proven.
 `Continue searching` means the current scan reached its request budget before

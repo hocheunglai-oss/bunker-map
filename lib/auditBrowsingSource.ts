@@ -3,13 +3,26 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { AUDIT_BROWSING_INDEX_SELECT, AUDIT_SELECT, mapAuditLog } from "@/lib/auditLog"
 import { AuditBrowsingError, compareAuditBrowsePositions, validateAuditBrowsePosition, type AuditBrowsePosition } from "@/lib/auditBrowsingCursor"
 
-export async function readAuditBrowsingBatch(client: SupabaseClient, after: AuditBrowsePosition | null, limit: number, options: { compact?: boolean } = {}) {
+export async function readAuditBrowsingBatch(client: SupabaseClient, after: AuditBrowsePosition | null, limit: number, options: { compact?: boolean; actor?: string } = {}) {
   // Exact count is the count of THIS raw keyset statement, not a displayed
   // history total. It proves exhaustion even with a lower provider row cap.
   let query = client.from("audit_logs").select(options.compact ? AUDIT_BROWSING_INDEX_SELECT : AUDIT_SELECT, { count: "exact" })
     .or("table_schema.eq.public,and(table_schema.eq.app,table_name.in.(outlook_template_insertion_attempts,spc_user_management_events,spc_mfa_test_events))")
     .in("actor_source", ["app", "header"])
     .order("occurred_at", { ascending: false }).order("id", { ascending: false }).limit(limit)
+  // Only narrow ordinary logins. Include both possible actor fields and
+  // surrounding whitespace. Exact equality is still checked in JavaScript.
+  // Never interpolate PostgREST operators or user-supplied pattern syntax.
+  const actor = options.actor
+  if (actor && actor !== "all" && /^(?:spc:)?[a-z0-9@.+_-]{1,120}$/.test(actor)) {
+    // Explicit case pairs avoid database locale differences. The Kelvin
+    // sign is the other Unicode character that lowercases to ASCII k.
+    const pattern = actor.replace(/[a-z.+]/g, c => {
+      if (c === "." || c === "+") return `[${c}]`
+      return c === "k" ? "[kKK]" : `[${c}${c.toUpperCase()}]`
+    })
+    query = query.or(`actor_id.match."${pattern}",actor_name.match."${pattern}"`)
+  }
   if (after) {
     validateAuditBrowsePosition(after)
     query = query.or(`occurred_at.lt.${after.occurredAt},and(occurred_at.eq.${after.occurredAt},id.lt.${after.id})`)

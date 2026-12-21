@@ -54,6 +54,12 @@ export function createAuditConsumers({ rows, permission = "edit", signedIn = tru
     const q = {
       select(value, options) { fields = value; countRequested = options?.count === "exact"; return q },
       or(value) {
+        if (value.startsWith("actor_id.match.")) {
+          const match = /^actor_id\.match\."([^"]+)",actor_name\.match\."\1"$/.exec(value)
+          assert.ok(match)
+          const pattern = new RegExp(match[1])
+          predicates.push(row => pattern.test(row.actor_id || "") || pattern.test(row.actor_name || ""))
+        }
         if (value === "actor_id.is.null,actor_id.not.like.spc:%") predicates.push(row => !String(row.actor_id || "").startsWith("spc:"))
         if (value.startsWith("table_schema.eq.public")) predicates.push(row => row.table_schema === "public" || row.table_schema === "app" && ["outlook_template_insertion_attempts", "spc_user_management_events", "spc_mfa_test_events"].includes(row.table_name))
         if (value.startsWith("occurred_at.lt.")) {
