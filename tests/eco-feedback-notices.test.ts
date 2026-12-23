@@ -144,3 +144,29 @@ test("dispatcher failures have a distinct subject and escaped trader name", asyn
   assert.equal((await deliverEcoFeedback(request(), invalid.deps)).status, 502)
   assert.equal(invalid.messages.length, 0)
 })
+
+test("dispatcher alerts use only the pinned WhatsApp utility template and report both outcomes independently", async () => {
+  const value = { ...job, kind: "dispatch", member: "Trader", automatic: true, reference: "ECO-00001234", phone: "+12025550100" }
+  for (const result of ["accepted", "failed", "unconfirmed"]) {
+    const { deps, calls, messages } = fixture(value)
+    const post = deps.fetch
+    Object.assign(deps.env, { WHATSAPP_GRAPH_API_VERSION: "v26.0", WHATSAPP_PHONE_NUMBER_ID: "1167117349823397", WHATSAPP_ACCESS_TOKEN: "fixture" })
+    let requests = 0
+    deps.fetch = async (url, init) => {
+      if (url === target) return post(url, init)
+      requests++
+      assert.equal(url, "https://graph.facebook.com/v26.0/1167117349823397/messages")
+      assert.deepEqual(JSON.parse(String(init?.body)), { messaging_product: "whatsapp", to: "12025550100", type: "template",
+        template: { name: "eco_dispatcher_alert", language: { code: "en" } } })
+      if (result === "unconfirmed") throw Error("connection lost")
+      return result === "failed" ? new Response(null, { status: 400 }) : Response.json({ messages: [{ id: "wamid.test" }] })
+    }
+    assert.equal((await deliverEcoFeedback(request(), deps)).status, 200)
+    assert.equal(requests, 1)
+    assert.equal(messages.length, 1)
+    assert.match(JSON.stringify(messages), /dispatcher is unavailable/)
+    assert.deepEqual(calls[1], { action: "finish", id: job.id, claim: job.claim, outcome: "accepted", whatsapp: result })
+  }
+  const invalid = fixture({ ...value, phone: "not a phone" })
+  assert.equal((await deliverEcoFeedback(request(), invalid.deps)).status, 502)
+})
