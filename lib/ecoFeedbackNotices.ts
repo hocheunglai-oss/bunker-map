@@ -7,6 +7,7 @@ const target = policy.ecosystem.productionOrigin + policy.ecosystem.feedbackDeli
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 type Job = { id: string; claim: string; recipient: string } & (
   | { kind?: "feedback"; title: string; resolution: string }
+  | { kind: "dispatch"; member: string; reference: string }
   | { kind: "profile"; member: string; field: string; before: string; after: string }
 )
 type Outcome = "accepted" | "retry" | "failed" | "unconfirmed"
@@ -25,7 +26,10 @@ function isJob(value: unknown): value is Job {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const job = value as Job
   return typeof job.id === "string" && uuid.test(job.id) && typeof job.claim === "string" && uuid.test(job.claim) &&
-    (job.kind === "profile"
+    (job.kind === "dispatch"
+      ? typeof job.reference === "string" && /^ECO-\d{8,20}$/.test(job.reference) &&
+        typeof job.member === "string" && Boolean(job.member.trim()) && job.member.length <= 256 && !/[\r\n]/.test(job.member)
+      : job.kind === "profile"
       ? ["Name", "Office", "Email", "WhatsApp phone", "SPC WhatsApp group"].includes(job.field) &&
         [job.member, job.before, job.after].every(item => typeof item === "string" && item.length <= 256 && !/[\r\n]/.test(item)) &&
         Boolean(job.member.trim() && job.after.trim()) && job.before !== job.after
@@ -42,6 +46,16 @@ function asText(value: string) {
 
 function notice(job: Job) {
     const url = policy.ecosystem.productionOrigin + "/"
+    if (job.kind === "dispatch") {
+      const summary = job.member + " reported a WhatsApp delivery problem for " + job.reference + " after a retry."
+      const action = "Check the Singapore dispatcher and WhatsApp Web. Verify the group chat before resending."
+      return {
+        to: [job.recipient],
+        subject: "ECO WHATSAPP DELIVERY ALERT · " + job.reference,
+        text: [summary, action, url].join("\n\n"),
+        html: "<p>" + asText(summary) + "</p><p>" + action + '</p><p><a href="' + url + '">Open ECO</a></p>',
+      }
+    }
     if (job.kind === "profile") {
       const link = url + "#/settings/requests/" + job.id
       const from = job.before || "—"
@@ -109,7 +123,7 @@ export async function deliverEcoFeedback(request: Request, deps: Dependencies) {
     const token = await deps.token(target)
     const post = (body: Record<string, string>) => deps.fetch(target, {
       method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2" },
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2", "X-ECO-Dispatch-Alerts": "1" },
       body: JSON.stringify(body),
     })
     const response = await post({ action: "claim" })
