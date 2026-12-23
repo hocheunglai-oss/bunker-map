@@ -7,7 +7,7 @@ const target = policy.ecosystem.productionOrigin + policy.ecosystem.feedbackDeli
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 type Job = { id: string; claim: string; recipient: string } & (
   | { kind?: "feedback"; title: string; resolution: string }
-  | { kind: "dispatch"; member: string; reference: string }
+  | { kind: "dispatch"; phone?: string; automatic?: boolean; member: string; reference: string }
   | { kind: "profile"; member: string; field: string; before: string; after: string }
 )
 type Outcome = "accepted" | "retry" | "failed" | "unconfirmed"
@@ -27,7 +27,9 @@ function isJob(value: unknown): value is Job {
   const job = value as Job
   return typeof job.id === "string" && uuid.test(job.id) && typeof job.claim === "string" && uuid.test(job.claim) &&
     (job.kind === "dispatch"
-      ? typeof job.reference === "string" && /^ECO-\d{8,20}$/.test(job.reference) &&
+      ? (job.phone === undefined || (typeof job.phone === "string" && /^\+[1-9]\d{7,14}$/.test(job.phone))) &&
+        (job.automatic === undefined || typeof job.automatic === "boolean") &&
+        typeof job.reference === "string" && /^ECO-\d{8,20}$/.test(job.reference) &&
         typeof job.member === "string" && Boolean(job.member.trim()) && job.member.length <= 256 && !/[\r\n]/.test(job.member)
       : job.kind === "profile"
       ? ["Name", "Office", "Email", "WhatsApp phone", "SPC WhatsApp group"].includes(job.field) &&
@@ -44,10 +46,34 @@ function asText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(/\r\n?|\n/g, "<br>")
 }
 
+// Use the existing FCUNO transport. Never let the caller choose the sender,
+// template or message content. Uncertain POSTs must not be sent twice.
+async function sendDispatchAlert(phone: string, { env, fetch }: Dependencies): Promise<Exclude<Outcome, "retry">> {
+  const version = env.WHATSAPP_GRAPH_API_VERSION
+  const sender = env.WHATSAPP_PHONE_NUMBER_ID
+  if (!version || !/^v[0-9]+\.[0-9]+$/.test(version) || sender !== "1167117349823397" ||
+      !env.WHATSAPP_ACCESS_TOKEN) return "failed"
+  try {
+    const res = await fetch(`https://graph.facebook.com/${version}/${sender}/messages`, {
+      method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
+      headers: { Authorization: "Bearer " + env.WHATSAPP_ACCESS_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp", to: phone.slice(1), type: "template",
+        template: { name: "eco_dispatcher_alert", language: { code: "en" } },
+      }),
+    })
+    if (!res.ok) return res.status >= 500 ? "unconfirmed" : "failed"
+    const id = (await res.json())?.messages?.[0]?.id
+    return typeof id === "string" && id.startsWith("wamid.") ? "accepted" : "unconfirmed"
+  } catch { return "unconfirmed" }
+}
+
 function notice(job: Job) {
     const url = policy.ecosystem.productionOrigin + "/"
     if (job.kind === "dispatch") {
-      const summary = job.member + " reported a WhatsApp delivery problem for " + job.reference + " after a retry."
+      const summary = job.automatic
+        ? "The Singapore dispatcher is unavailable. ECO stopped " + job.reference + " for " + job.member + " before sending."
+        : job.member + " reported a WhatsApp delivery problem for " + job.reference + " after a retry."
       const action = "Check the Singapore dispatcher and WhatsApp Web. Verify the group chat before resending."
       return {
         to: [job.recipient],
@@ -123,7 +149,7 @@ export async function deliverEcoFeedback(request: Request, deps: Dependencies) {
     const token = await deps.token(target)
     const post = (body: Record<string, string>) => deps.fetch(target, {
       method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2", "X-ECO-Dispatch-Alerts": "1" },
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2", "X-ECO-Dispatch-Alerts": "1", "X-ECO-Dispatch-WhatsApp": "1" },
       body: JSON.stringify(body),
     })
     const response = await post({ action: "claim" })
@@ -131,8 +157,11 @@ export async function deliverEcoFeedback(request: Request, deps: Dependencies) {
     const { job } = await response.json()
     if (job === null) return reply(204)
     if (!isJob(job)) return reply(502)
-    const outcome = await sendNotice(job, deps.send)
-    const receipt = await post({ action: "finish", id: job.id, claim: job.claim, outcome })
+    const [outcome, whatsapp] = await Promise.all([
+      sendNotice(job, deps.send),
+      job.kind === "dispatch" && job.phone ? sendDispatchAlert(job.phone, deps) : undefined,
+    ])
+    const receipt = await post({ action: "finish", id: job.id, claim: job.claim, outcome, ...(whatsapp ? { whatsapp } : {}) })
     return reply(receipt.status === 200 && outcome === "accepted" ? 200 : 502)
   } catch {
     return reply(503)
