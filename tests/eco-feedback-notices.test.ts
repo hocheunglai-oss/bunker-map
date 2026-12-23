@@ -21,6 +21,7 @@ function fixture(value: unknown = job) {
       assert.equal(url, target)
       assert.equal(init?.redirect, "error")
       assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer scoped")
+      assert.equal(new Headers(init?.headers).get("X-ECO-Dispatch-Alerts"), "1")
       const body = JSON.parse(String(init?.body))
       calls.push(body)
       return Response.json(body.action === "claim" ? { job: value } : {})
@@ -129,4 +130,17 @@ test("independent monitor validates signed-out access and distinguishes transpor
       },
     })
   }
+})
+
+test("dispatcher failures have a distinct subject and escaped trader name", async () => {
+  const alert = { ...job, kind: "dispatch", member: "Trader <A>", reference: "ECO-00001234" }
+  const { deps, messages } = fixture(alert)
+  assert.equal((await deliverEcoFeedback(request(), deps)).status, 200)
+  const mail = messages[0] as Parameters<typeof deps.send>[0]
+  assert.match(mail.subject, /DELIVERY ALERT · ECO-00001234/)
+  assert.match(mail.html!, /Trader &lt;A&gt;/)
+  assert.ok(!JSON.stringify(mail).includes(job.claim))
+  const invalid = fixture({ ...alert, reference: "other" })
+  assert.equal((await deliverEcoFeedback(request(), invalid.deps)).status, 502)
+  assert.equal(invalid.messages.length, 0)
 })
