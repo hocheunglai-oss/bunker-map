@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { fcunoConnectionPolicy as policy } from "../config/fcunoConnections"
-import { deliverEcoFeedback } from "../lib/ecoFeedbackNotices"
+import { generateKeyPair, SignJWT } from "jose"
+import { deliverEcoFeedback, verifyEcoWake } from "../lib/ecoFeedbackNotices"
 
 const path = "/api/cron/eco-feedback-notices"
 const target = policy.ecosystem.productionOrigin + policy.ecosystem.feedbackDeliveryPath
@@ -24,7 +25,7 @@ function fixture(value: unknown = job) {
       assert.equal(new Headers(init?.headers).get("X-ECO-Dispatch-Alerts"), "1")
       const body = JSON.parse(String(init?.body))
       calls.push(body)
-      return Response.json(body.action === "claim" ? { job: value } : {})
+      return Response.json(body.action === "claim" || body.action === "claim-health" ? { job: value } : {})
     },
     async send(message) { messages.push(message); return { accepted: [job.recipient], rejected: [] } },
   }
@@ -169,4 +170,48 @@ test("dispatcher alerts use only the pinned WhatsApp utility template and report
   }
   const invalid = fixture({ ...value, phone: "not a phone" })
   assert.equal((await deliverEcoFeedback(request(), invalid.deps)).status, 502)
+})
+
+test("only the production ECO project can wake the health worker without a payload", async () => {
+  const url = policy.vercel.productionOrigins[0] + path
+  const { privateKey, publicKey } = await generateKeyPair("RS256")
+  const sign = (id: string) => new SignJWT({ project_id: id, owner_id: policy.vercel.teamId, environment: "production" })
+    .setProtectedHeader({ alg: "RS256" }).setAudience(url).setIssuedAt().setExpirationTime("1m")
+    .setSubject("owner:" + policy.vercel.team + ":project:" + policy.ecosystem.project + ":environment:production")
+    .setIssuer("https://oidc.vercel.com/" + policy.vercel.team).sign(privateKey)
+  const wake = (token: string, body?: string) => new Request(url, { method: "POST", body, headers: { Authorization: "Bearer " + token } })
+  const { deps, calls, messages } = fixture({ ...job, kind: "dispatcher", reason: "screen", phone: "+12025550100" })
+  deps.verifyWake = token => verifyEcoWake(token, async () => publicKey)
+  const token = await sign(policy.ecosystem.projectId)
+  assert.equal((await deliverEcoFeedback(wake(await sign("other")), deps)).status, 401)
+  assert.equal((await deliverEcoFeedback(wake(token, "recipient"), deps)).status, 400)
+  assert.deepEqual(calls, [])
+  Object.assign(deps.env, { WHATSAPP_GRAPH_API_VERSION: "v26.0", WHATSAPP_PHONE_NUMBER_ID: "1167117349823397", WHATSAPP_ACCESS_TOKEN: "fixture" })
+  const post = deps.fetch
+  let sent = 0
+  deps.fetch = async (url, init) => {
+    if (url === target) return post(url, init)
+    const body = JSON.parse(String(init?.body))
+    assert.equal(body.template.name, "eco_dispatcher_alert")
+    assert.equal(body.to, "12025550100")
+    sent++
+    return Response.json({ messages: [{ id: "wamid.example" }] })
+  }
+  assert.equal((await deliverEcoFeedback(wake(token), deps)).status, 200)
+  assert.deepEqual(calls, [{ action: "claim-health" }, { action: "finish-health", id: job.id, claim: job.claim, outcome: "accepted", whatsapp: "accepted" }])
+  assert.equal(sent, 1)
+  assert.equal(messages.length, 1)
+  assert.match(JSON.stringify(messages), /WhatsApp Web screen/)
+})
+
+test("renewal reminders are email only and unknown incidents fail closed", async () => {
+  for (const reason of ["renew14", "renew1", "offline", "other"]) {
+    const { deps, calls, messages } = fixture({ ...job, kind: "dispatcher", reason })
+    assert.equal((await deliverEcoFeedback(request(), deps)).status, reason === "other" ? 502 : 200)
+    if (reason === "other") assert.deepEqual(messages, [])
+    else {
+      assert.match(JSON.stringify(messages), reason === "offline" ? /stopped receiving/ : /expires within/)
+      assert.deepEqual(calls[1], { action: "finish-health", id: job.id, claim: job.claim, outcome: "accepted" })
+    }
+  }
 })

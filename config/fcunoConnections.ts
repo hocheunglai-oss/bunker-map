@@ -88,6 +88,9 @@ export const fcunoConnectionPolicy = Object.freeze({
     fallbackProfile: "Otto",
   },
   ecosystem: {
+    project: "ecosystem",
+    projectId: "prj_jbxIXe5jo2E3VRTe0r5scMdZUmeR",
+    feedbackWakePath: "/api/cron/eco-feedback-notices",
     productionOrigin: "https://eco.fcuno.com",
     feedbackDeliveryPath: "/api/admin/feedback/delivery",
     knowledgeExtractionPath: "/api/ecosystem/knowledge-extract",
