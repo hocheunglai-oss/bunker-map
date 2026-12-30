@@ -6,6 +6,8 @@ export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
 export const maxDuration = 60
 
+export const POST = GET
+
 export function GET(request: Request) {
   return deliverEcoFeedback(request, {
     env: process.env,

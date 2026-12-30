@@ -1,12 +1,28 @@
 import "server-only"
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose"
 import { timingSafeEqual } from "node:crypto"
 import { fcunoConnectionPolicy as policy } from "@/config/fcunoConnections"
 import type { getEmailNoticeConfigStatus, sendNoticeEmail } from "@/lib/emailNotice"
 
 const target = policy.ecosystem.productionOrigin + policy.ecosystem.feedbackDeliveryPath
+const issuer = "https://oidc.vercel.com/" + policy.vercel.team
+const audience = policy.vercel.productionOrigins[0] + policy.ecosystem.feedbackWakePath
+const keys = createRemoteJWKSet(new URL(issuer + "/.well-known/jwks"), { timeoutDuration: 5000 })
+
+// ECO can only wake the worker. Always pull the incident and owner from the signed return channel.
+export async function verifyEcoWake(token: string, getKey: JWTVerifyGetKey = keys) {
+  const { payload } = await jwtVerify(token, getKey, {
+    issuer, audience, algorithms: ["RS256"], requiredClaims: ["exp", "iat"], maxTokenAge: "2h",
+    subject: "owner:" + policy.vercel.team + ":project:" + policy.ecosystem.project + ":environment:production",
+  })
+  if (payload.owner_id !== policy.vercel.teamId || payload.project_id !== policy.ecosystem.projectId ||
+      payload.environment !== "production" || payload.aud !== audience) throw Error("Unexpected ECO worker")
+}
+
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 type Job = { id: string; claim: string; recipient: string } & (
   | { kind?: "feedback"; title: string; resolution: string }
+  | { kind: "dispatcher"; phone?: string; reason: "screen" | "offline" | "renew14" | "renew1" }
   | { kind: "dispatch"; phone?: string; automatic?: boolean; member: string; reference: string }
   | { kind: "profile"; member: string; field: string; before: string; after: string }
 )
@@ -20,13 +36,18 @@ type Dependencies = {
     rejected: Array<string | { address: string }>
   }>
   fetch: typeof fetch
+  verifyWake?: typeof verifyEcoWake
 }
 
 function isJob(value: unknown): value is Job {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const job = value as Job
   return typeof job.id === "string" && uuid.test(job.id) && typeof job.claim === "string" && uuid.test(job.claim) &&
-    (job.kind === "dispatch"
+    (job.kind === "dispatcher"
+      ? (job.reason === "screen" || job.reason === "offline")
+        ? job.phone === undefined || (typeof job.phone === "string" && /^\+[1-9]\d{7,14}$/.test(job.phone))
+        : (job.reason === "renew14" || job.reason === "renew1") && job.phone === undefined
+      : job.kind === "dispatch"
       ? (job.phone === undefined || (typeof job.phone === "string" && /^\+[1-9]\d{7,14}$/.test(job.phone))) &&
         (job.automatic === undefined || typeof job.automatic === "boolean") &&
         typeof job.reference === "string" && /^ECO-\d{8,20}$/.test(job.reference) &&
@@ -70,6 +91,21 @@ async function sendDispatchAlert(phone: string, { env, fetch }: Dependencies): P
 
 function notice(job: Job) {
     const url = policy.ecosystem.productionOrigin + "/"
+    if (job.kind === "dispatcher") {
+      const renewal = job.reason === "renew14" || job.reason === "renew1"
+      const summary = renewal
+        ? "The Singapore Dispatcher connection expires within " + (job.reason === "renew14" ? "14 days." : "24 hours.")
+        : job.reason === "screen" ? "Dispatcher cannot use the current WhatsApp Web screen."
+        : "ECO has stopped receiving updates from the Singapore Dispatcher."
+      const action = renewal ? "Reconnect the dedicated computer in ECO before the connection expires."
+        : "Check WhatsApp Web on the Dispatcher computer. Check the group before resending any enquiry."
+      return {
+        to: [job.recipient],
+        subject: renewal ? "ECO DISPATCHER · RENEW CONNECTION" : "ECO DISPATCHER · CHECK WHATSAPP WEB",
+        text: [summary, action, url].join("\n\n"),
+        html: "<p>" + summary + "</p><p>" + action + '</p><p><a href="' + url + '">Open ECO</a></p>',
+      }
+    }
     if (job.kind === "dispatch") {
       const summary = job.automatic
         ? "The Singapore dispatcher is unavailable. ECO stopped " + job.reference + " for " + job.member + " before sending."
@@ -139,30 +175,36 @@ export async function deliverEcoFeedback(request: Request, deps: Dependencies) {
   const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "private, no-store" } })
   const auth = Buffer.from(request.headers.get("authorization") ?? "")
   const expected = Buffer.from("Bearer " + env.CRON_SECRET)
-  if (!env.CRON_SECRET || auth.length !== expected.length || !timingSafeEqual(auth, expected)) return reply(401)
+  const wake = request.method === "POST"
+  if (wake) {
+    if (new URL(request.url).origin + new URL(request.url).pathname !== audience || request.headers.has("cookie") ||
+        request.headers.has("sec-fetch-site") || auth.length > 16384 || !auth.toString().startsWith("Bearer ")) return reply(401)
+    try { await (deps.verifyWake ?? verifyEcoWake)(auth.toString().slice(7)) } catch { return reply(401) }
+  } else if (!env.CRON_SECRET || auth.length !== expected.length || !timingSafeEqual(auth, expected)) return reply(401)
   if (env.VERCEL_ENV !== "production" || env.VERCEL_PROJECT_ID !== policy.vercel.projectId ||
       (env.VERCEL_ORG_ID && env.VERCEL_ORG_ID !== policy.vercel.teamId)) return reply(403)
-  if (request.method !== "GET" || new URL(request.url).search || request.body || request.headers.has("origin")) return reply(400)
+  if ((!wake && request.method !== "GET") || new URL(request.url).search || request.headers.has("origin") ||
+      (request.body && (!wake || request.headers.get("content-length") !== "0" || request.headers.has("transfer-encoding")))) return reply(400)
   const config = deps.config()
   if (config.missing.length || !/^(?:[^<>]*<info@cosulich\.com\.hk>|info@cosulich\.com\.hk)$/i.test(config.from)) return reply(503)
   try {
     const token = await deps.token(target)
     const post = (body: Record<string, string>) => deps.fetch(target, {
       method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2", "X-ECO-Dispatch-Alerts": "1", "X-ECO-Dispatch-WhatsApp": "1" },
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2", "X-ECO-Dispatch-Alerts": "1", "X-ECO-Dispatch-WhatsApp": "1", "X-ECO-Dispatcher-Health": "1" },
       body: JSON.stringify(body),
     })
-    const response = await post({ action: "claim" })
+    const response = await post({ action: wake ? "claim-health" : "claim" })
     if (response.status !== 200) return reply(502)
     const { job } = await response.json()
     if (job === null) return reply(204)
-    if (!isJob(job)) return reply(502)
+    if (!isJob(job) || (wake && job.kind !== "dispatcher")) return reply(502)
     const [outcome, whatsapp] = await Promise.all([
       sendNotice(job, deps.send),
-      job.kind === "dispatch" && job.phone ? sendDispatchAlert(job.phone, deps) : undefined,
+      (job.kind === "dispatch" || job.kind === "dispatcher") && job.phone ? sendDispatchAlert(job.phone, deps) : undefined,
     ])
-    const receipt = await post({ action: "finish", id: job.id, claim: job.claim, outcome, ...(whatsapp ? { whatsapp } : {}) })
-    return reply(receipt.status === 200 && outcome === "accepted" ? 200 : 502)
+    const receipt = await post({ action: job.kind === "dispatcher" ? "finish-health" : "finish", id: job.id, claim: job.claim, outcome, ...(whatsapp ? { whatsapp } : {}) })
+    return reply(receipt.status === 200 && outcome === "accepted" && (job.kind !== "dispatcher" || !whatsapp || whatsapp === "accepted") ? 200 : 502)
   } catch {
     return reply(503)
   }
