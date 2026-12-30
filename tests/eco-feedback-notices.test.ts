@@ -23,6 +23,7 @@ function fixture(value: unknown = job) {
       assert.equal(init?.redirect, "error")
       assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer scoped")
       assert.equal(new Headers(init?.headers).get("X-ECO-Dispatch-Alerts"), "1")
+      assert.equal(new Headers(init?.headers).get("X-ECO-Delivery-Issues"), "1")
       const body = JSON.parse(String(init?.body))
       calls.push(body)
       return Response.json(body.action === "claim" || body.action === "claim-health" ? { job: value } : {})
@@ -229,6 +230,21 @@ test("renewal reminders are email only and unknown incidents fail closed", async
     if (reason === "other") assert.deepEqual(messages, [])
     else {
       assert.match(JSON.stringify(messages), reason === "offline" ? /stopped receiving/ : /expires within/)
+      assert.deepEqual(calls[1], { action: "finish-health", id: job.id, claim: job.claim, outcome: "accepted" })
+    }
+  }
+})
+
+test("a missing receipt and an ambiguous group have distinct, reference-only alerts", async () => {
+  for (const reason of ["receipt", "duplicate"]) {
+    for (const reference of ["ECO-00000001", undefined, "ECO-00000001<script>"]) {
+      const { deps, messages, calls } = fixture({ ...job, kind: "dispatcher", reason, reference })
+      const valid = reference === "ECO-00000001"
+      assert.equal((await deliverEcoFeedback(request(), deps)).status, valid ? 200 : 502)
+      if (!valid) { assert.deepEqual(messages, []); continue }
+      assert.match(JSON.stringify(messages), /ECO-00000001/)
+      assert.match(JSON.stringify(messages), reason === "receipt" ? /60 seconds/ : /same name/)
+      assert.doesNotMatch(JSON.stringify(messages), /after a retry|stopped receiving updates/)
       assert.deepEqual(calls[1], { action: "finish-health", id: job.id, claim: job.claim, outcome: "accepted" })
     }
   }

@@ -23,6 +23,7 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 type Job = { id: string; claim: string; recipient: string } & (
   | { kind?: "feedback"; title: string; resolution: string }
   | { kind: "dispatcher"; phone?: string; reason: "screen" | "offline" | "renew14" | "renew1" }
+  | { kind: "dispatcher"; phone?: string; reason: "receipt" | "duplicate"; reference: string }
   | { kind: "dispatch"; phone?: string; automatic?: boolean; member: string; reference: string }
   | { kind: "profile"; member: string; field: string; before: string; after: string }
 )
@@ -44,7 +45,10 @@ function isJob(value: unknown): value is Job {
   const job = value as Job
   return typeof job.id === "string" && uuid.test(job.id) && typeof job.claim === "string" && uuid.test(job.claim) &&
     (job.kind === "dispatcher"
-      ? (job.reason === "screen" || job.reason === "offline")
+      ? (job.reason === "receipt" || job.reason === "duplicate")
+        ? typeof job.reference === "string" && /^ECO-\d{8,20}$/.test(job.reference) &&
+          (job.phone === undefined || (typeof job.phone === "string" && /^\+[1-9]\d{7,14}$/.test(job.phone)))
+        : (job.reason === "screen" || job.reason === "offline")
         ? job.phone === undefined || (typeof job.phone === "string" && /^\+[1-9]\d{7,14}$/.test(job.phone))
         : (job.reason === "renew14" || job.reason === "renew1") && job.phone === undefined
       : job.kind === "dispatch"
@@ -95,6 +99,8 @@ function notice(job: Job) {
       const renewal = job.reason === "renew14" || job.reason === "renew1"
       const summary = renewal
         ? "The Singapore Dispatcher connection expires within " + (job.reason === "renew14" ? "14 days." : "24 hours.")
+        : job.reason === "receipt" ? "ECO could not confirm a WhatsApp tick for " + job.reference + " within 60 seconds."
+        : job.reason === "duplicate" ? "Dispatcher stopped " + job.reference + " before sending because several groups have the same name."
         : job.reason === "screen" ? "Dispatcher cannot use the current WhatsApp Web screen."
         : "ECO has stopped receiving updates from the Singapore Dispatcher."
       const action = renewal ? "Reconnect the dedicated computer in ECO before the connection expires."
@@ -198,7 +204,7 @@ export async function deliverEcoFeedback(request: Request, deps: Dependencies) {
     const token = await deps.token(target)
     const post = (body: Record<string, string>) => deps.fetch(target, {
       method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2", "X-ECO-Dispatch-Alerts": "1", "X-ECO-Dispatch-WhatsApp": "1", "X-ECO-Dispatcher-Health": "1" },
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-ECO-Notice-Version": "2", "X-ECO-Dispatch-Alerts": "1", "X-ECO-Dispatch-WhatsApp": "1", "X-ECO-Dispatcher-Health": "1", "X-ECO-Delivery-Issues": "1" },
       body: JSON.stringify(body),
     })
     const response = await post({ action: wake ? "claim-health" : "claim" })
