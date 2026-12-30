@@ -204,6 +204,24 @@ test("only the production ECO project can wake the health worker without a paylo
   assert.match(JSON.stringify(messages), /WhatsApp Web screen/)
 })
 
+test("an authorised wake can arrive as an empty stream without a content length", async () => {
+  const url = policy.vercel.productionOrigins[0] + policy.ecosystem.feedbackWakePath
+  for (const framing of ["none", "zero", "chunked"]) {
+    for (const content of ["", "payload"]) {
+      const { deps, calls, messages } = fixture(null)
+      deps.verifyWake = async () => {}
+      const headers = new Headers({ Authorization: "Bearer fixture" })
+      if (framing === "zero") headers.set("content-length", "0")
+      if (framing === "chunked") headers.set("transfer-encoding", "chunked")
+      const req = new Request(url, { method: "POST", body: content, headers })
+      assert.ok(req.body)
+      assert.equal((await deliverEcoFeedback(req, deps)).status, content ? 400 : 204, framing)
+      assert.deepEqual(calls, content ? [] : [{ action: "claim-health" }])
+      assert.deepEqual(messages, [])
+    }
+  }
+})
+
 test("renewal reminders are email only and unknown incidents fail closed", async () => {
   for (const reason of ["renew14", "renew1", "offline", "other"]) {
     const { deps, calls, messages } = fixture({ ...job, kind: "dispatcher", reason })

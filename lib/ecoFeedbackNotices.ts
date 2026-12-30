@@ -184,7 +184,14 @@ export async function deliverEcoFeedback(request: Request, deps: Dependencies) {
   if (env.VERCEL_ENV !== "production" || env.VERCEL_PROJECT_ID !== policy.vercel.projectId ||
       (env.VERCEL_ORG_ID && env.VERCEL_ORG_ID !== policy.vercel.teamId)) return reply(403)
   if ((!wake && request.method !== "GET") || new URL(request.url).search || request.headers.has("origin") ||
-      (request.body && (!wake || request.headers.get("content-length") !== "0" || request.headers.has("transfer-encoding")))) return reply(400)
+      (request.body && !wake) || (wake && (request.headers.get("content-length") ?? "0") !== "0")) return reply(400)
+  // Next can expose an empty POST as a stream with no Content-Length.
+  // Verify the bytes after authenticating the caller, even for a declared zero.
+  if (wake && request.body) {
+    try {
+      if ((await request.arrayBuffer()).byteLength) return reply(400)
+    } catch { return reply(400) }
+  }
   const config = deps.config()
   if (config.missing.length || !/^(?:[^<>]*<info@cosulich\.com\.hk>|info@cosulich\.com\.hk)$/i.test(config.from)) return reply(503)
   try {
